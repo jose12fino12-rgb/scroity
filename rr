@@ -102,8 +102,8 @@ local BASE_WALK   = origConfig.WalkSpeed   or 16
 local BASE_SPRINT = origConfig.SprintSpeed or 24
 local BASE_JUMP   = origConfig.JumpVelocity or 50
 
--- Outgoing: 999999 (practical ceiling)
-local FORCE = 999999
+-- Outgoing: 8000
+local FORCE = 8000
 targetCfg.KnockbackSpeed    = FORCE
 targetCfg.KnockbackMax      = FORCE
 targetCfg.KnockbackLift     = 0.7
@@ -129,6 +129,11 @@ targetCfg.BalanceRecovery   = 100
 targetCfg.BodyHitMinImpulse = 9e9
 targetCfg.BodyHitCooldown   = 9e9
 targetCfg.FlySpeed          = 45
+
+-- Height settings
+local HEIGHT_MULT = 1.5
+targetCfg.HeightScale = HEIGHT_MULT
+targetCfg.Height      = HEIGHT_MULT
 
 -- Toggle state
 local hitboxEnabled   = false
@@ -255,6 +260,14 @@ local function enforceHealth(hum)
     end
 end
 
+local function applyHeight(hum)
+    if not hum then return end
+    hum.BodyHeightScale = HEIGHT_MULT
+    hum.BodyDepthScale  = HEIGHT_MULT
+    hum.BodyWidthScale  = HEIGHT_MULT
+    hum.HipHeight       = (hum.HipHeight or 2) * HEIGHT_MULT
+end
+
 local function hookGodmode(char)
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
@@ -265,6 +278,7 @@ local function hookGodmode(char)
 
     hum.MaxHealth = HEALTH_TARGET
     hum.Health = HEALTH_TARGET
+    applyHeight(hum)
 
     godConn = hum.HealthChanged:Connect(function(hp)
         if hp < HEALTH_TARGET then
@@ -284,8 +298,13 @@ local function hookGodmode(char)
     end)
 
     frameConn = RunService.Heartbeat:Connect(function()
-        if hum.Parent and hum.Health < HEALTH_TARGET then
-            enforceHealth(hum)
+        if hum.Parent then
+            if hum.Health < HEALTH_TARGET then
+                enforceHealth(hum)
+            end
+            if hum.BodyHeightScale ~= HEIGHT_MULT then
+                applyHeight(hum)
+            end
         end
     end)
 end
@@ -331,5 +350,6 @@ env.__HPHubStop = function()
     if char then char:SetAttribute("HP_Fly", false) end
 end
 
-print("[Avellé] INSANE knockback: 999999 outgoing. 1500 HP godmode. speed 1.3x, jump 1.2x, grab 150, fly 45.")
+print("[Avellé] 8000 outgoing, 1500 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150, fly 45.")
 print("[Avellé] T = fly, H = hitbox extender, V = vertical launch.")
+print("[Avellé] Height is re-applied every frame so the game can't reset it.")

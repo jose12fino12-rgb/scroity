@@ -102,11 +102,12 @@ local BASE_WALK   = origConfig.WalkSpeed   or 16
 local BASE_SPRINT = origConfig.SprintSpeed or 24
 local BASE_JUMP   = origConfig.JumpVelocity or 50
 
--- Outgoing: 47500 (9500 * 5)
-targetCfg.KnockbackSpeed    = 47500
-targetCfg.KnockbackMax      = 47500
+-- Outgoing: 999999 (practical ceiling)
+local FORCE = 999999
+targetCfg.KnockbackSpeed    = FORCE
+targetCfg.KnockbackMax      = FORCE
 targetCfg.KnockbackLift     = 0.7
-targetCfg.StrengthKnockback = 47500
+targetCfg.StrengthKnockback = FORCE
 
 -- Grab strength
 targetCfg.GrabStrength      = 150
@@ -133,7 +134,7 @@ targetCfg.FlySpeed          = 45
 local hitboxEnabled   = false
 local verticalLaunch  = false
 local HITBOX_RANGE    = 12
-local LAUNCH_SPEED    = 47500
+local LAUNCH_SPEED    = FORCE
 
 local wrappedOnHits = setmetatable({}, { __mode = "k" })
 
@@ -171,9 +172,6 @@ local function wrapOnHit(opts)
                 if torso then
                     local dist = (torso.Position - handPos).Magnitude
                     if dist <= HITBOX_RANGE then
-                        local maxAllowed  = targetCfg.MaxHitSpeed or LAUNCH_SPEED
-                        local minAllowed  = targetCfg.MinHitSpeed or 5
-                        local targetSpeed = math.clamp(LAUNCH_SPEED, minAllowed, maxAllowed)
                         local dir
                         if verticalLaunch then
                             dir = Vector3.new(0, 1, 0)
@@ -181,7 +179,7 @@ local function wrapOnHit(opts)
                             dir = (torso.Position - handPos).Unit
                         end
                         local cloned = table.clone(hitData)
-                        cloned.velocity = dir * targetSpeed
+                        cloned.velocity = dir * LAUNCH_SPEED
                         cloned.target = torso
                         return origOnHit(cloned, ...)
                     end
@@ -190,12 +188,9 @@ local function wrapOnHit(opts)
         end
 
         if typeof(hitData.velocity) == "Vector3" then
-            local maxAllowed  = targetCfg.MaxHitSpeed or 47500
-            local minAllowed  = targetCfg.MinHitSpeed or 5
-            local targetSpeed = math.clamp(47500, minAllowed, maxAllowed)
             local dir = hitData.velocity.Magnitude > 0.01 and hitData.velocity.Unit or Vector3.new(0, 0, -1)
             local cloned = table.clone(hitData)
-            cloned.velocity = dir * targetSpeed
+            cloned.velocity = dir * FORCE
             return origOnHit(cloned, ...)
         end
 
@@ -336,6 +331,5 @@ env.__HPHubStop = function()
     if char then char:SetAttribute("HP_Fly", false) end
 end
 
-print("[Avellé] 47500 outgoing (9500 x5), 1500 HP godmode, speed 1.3x, jump 1.2x, grab 150, fly 45.")
+print("[Avellé] INSANE knockback: 999999 outgoing. 1500 HP godmode. speed 1.3x, jump 1.2x, grab 150, fly 45.")
 print("[Avellé] T = fly, H = hitbox extender, V = vertical launch.")
-print("[Avellé] Godmode: per-frame health clamp + death cancel + headshot zero.")

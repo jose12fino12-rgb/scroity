@@ -246,9 +246,10 @@ if makeWritable(Controller) then
     end
 end
 
--- Godmode: health clamp + death cancel + per-frame guard
+-- Godmode + fly re-apply every frame
 local godConn, deathConn, frameConn
 local HEALTH_TARGET = 1500
+local flyState = false
 
 local function enforceHealth(hum)
     if not hum then return end
@@ -279,6 +280,7 @@ local function hookGodmode(char)
     hum.MaxHealth = HEALTH_TARGET
     hum.Health = HEALTH_TARGET
     applyHeight(hum)
+    char:SetAttribute("HP_Fly", flyState)
 
     godConn = hum.HealthChanged:Connect(function(hp)
         if hp < HEALTH_TARGET then
@@ -305,6 +307,10 @@ local function hookGodmode(char)
             if hum.BodyHeightScale ~= HEIGHT_MULT then
                 applyHeight(hum)
             end
+            if flyState then
+                char:SetAttribute("HP_Fly", true)
+                targetCfg.FlySpeed = 45
+            end
         end
     end)
 end
@@ -314,9 +320,7 @@ if LocalPlayer.Character then
 end
 LocalPlayer.CharacterAdded:Connect(hookGodmode)
 
--- T toggles fly
-local flyState = false
-
+-- Keybinds
 local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.T then
@@ -352,4 +356,4 @@ end
 
 print("[Avellé] 8000 outgoing, 1500 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150, fly 45.")
 print("[Avellé] T = fly, H = hitbox extender, V = vertical launch.")
-print("[Avellé] Height is re-applied every frame so the game can't reset it.")
+print("[Avellé] Fly attribute re-applied every frame.")

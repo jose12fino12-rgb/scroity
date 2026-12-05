@@ -16,6 +16,7 @@ local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService  = game:GetService("UserInputService")
 local RunService        = game:GetService("RunService")
+local Workspace         = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -140,6 +141,7 @@ local hitboxEnabled   = false
 local verticalLaunch  = false
 local HITBOX_RANGE    = 12
 local LAUNCH_SPEED    = FORCE
+local flyState        = false
 
 local wrappedOnHits = setmetatable({}, { __mode = "k" })
 
@@ -246,10 +248,9 @@ if makeWritable(Controller) then
     end
 end
 
--- Godmode + fly re-apply every frame
+-- Godmode + height
 local godConn, deathConn, frameConn
 local HEALTH_TARGET = 1500
-local flyState = false
 
 local function enforceHealth(hum)
     if not hum then return end
@@ -280,7 +281,6 @@ local function hookGodmode(char)
     hum.MaxHealth = HEALTH_TARGET
     hum.Health = HEALTH_TARGET
     applyHeight(hum)
-    char:SetAttribute("HP_Fly", flyState)
 
     godConn = hum.HealthChanged:Connect(function(hp)
         if hp < HEALTH_TARGET then
@@ -307,10 +307,6 @@ local function hookGodmode(char)
             if hum.BodyHeightScale ~= HEIGHT_MULT then
                 applyHeight(hum)
             end
-            if flyState then
-                char:SetAttribute("HP_Fly", true)
-                targetCfg.FlySpeed = 45
-            end
         end
     end)
 end
@@ -320,17 +316,86 @@ if LocalPlayer.Character then
 end
 LocalPlayer.CharacterAdded:Connect(hookGodmode)
 
+-- Manual fly with BodyVelocity
+local flyBV = nil
+local flyBG = nil
+
+local function stopFly()
+    if flyBV then flyBV:Destroy() flyBV = nil end
+    if flyBG then flyBG:Destroy() flyBG = nil end
+    local char = LocalPlayer.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.PlatformStand = false end
+    end
+end
+
+local function startFly()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    stopFly()
+    flyBV = Instance.new("BodyVelocity")
+    flyBV.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    flyBV.Velocity = Vector3.zero
+    flyBV.Parent = root
+end
+
+local flyHeartbeat = RunService.Heartbeat:Connect(function()
+    if not flyState then
+        if flyBV then stopFly() end
+        return
+    end
+
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return end
+
+    if not flyBV then startFly() end
+    if not flyBV then return end
+
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+
+    local move = Vector3.zero
+    local speed = targetCfg.FlySpeed or 45
+
+    local keys = UserInputService:GetKeysPressed()
+    local pressed = {}
+    for _, k in ipairs(keys) do pressed[k.KeyCode] = true end
+
+    local look = cam.CFrame.LookVector
+    local right = cam.CFrame.RightVector
+
+    if pressed[Enum.KeyCode.W] then move = move + look end
+    if pressed[Enum.KeyCode.S] then move = move - look end
+    if pressed[Enum.KeyCode.D] then move = move + right end
+    if pressed[Enum.KeyCode.A] then move = move - right end
+    if pressed[Enum.KeyCode.Space] then move = move + Vector3.new(0, 1, 0) end
+    if pressed[Enum.KeyCode.LeftShift] then move = move - Vector3.new(0, 1, 0) end
+
+    if move.Magnitude > 0 then
+        flyBV.Velocity = move.Unit * speed
+    else
+        flyBV.Velocity = Vector3.zero
+    end
+end)
+
 -- Keybinds
 local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.T then
         flyState = not flyState
-        local char = LocalPlayer.Character
-        if char then
-            char:SetAttribute("HP_Fly", flyState)
-            targetCfg.FlySpeed = 45
+        if flyState then
+            startFly()
+            print("[Avellé] Fly: ON (WASD + Space/Shift)")
+        else
+            stopFly()
+            print("[Avellé] Fly: OFF")
         end
-        print("[Avellé] Fly: " .. (flyState and "ON" or "OFF"))
     elseif input.KeyCode == Enum.KeyCode.H then
         hitboxEnabled = not hitboxEnabled
         print("[Avellé] Hitbox extender: " .. (hitboxEnabled and "ON" or "OFF"))
@@ -341,19 +406,21 @@ local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcesse
 end)
 
 LocalPlayer.CharacterAdded:Connect(function(char)
-    char:SetAttribute("HP_Fly", flyState)
-    targetCfg.FlySpeed = 45
+    if flyState then
+        task.wait(1)
+        startFly()
+    end
 end)
 
 env.__HPHubStop = function()
     keyConn:Disconnect()
+    flyHeartbeat:Disconnect()
+    stopFly()
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
     if frameConn then frameConn:Disconnect() end
-    local char = LocalPlayer.Character
-    if char then char:SetAttribute("HP_Fly", false) end
 end
 
-print("[Avellé] 8000 outgoing, 1500 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150, fly 45.")
-print("[Avellé] T = fly, H = hitbox extender, V = vertical launch.")
-print("[Avellé] Fly attribute re-applied every frame.")
+print("[Avellé] 8000 outgoing, 1500 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150.")
+print("[Avellé] T = fly (WASD + Space/Shift), H = hitbox extender, V = vertical launch.")
+print("[Avellé] Fly is manual BodyVelocity — independent of the game's attribute system.")

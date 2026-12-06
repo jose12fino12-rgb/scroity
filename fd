@@ -234,7 +234,6 @@ if makeWritable(Controller) then
         end
     end
 
-    -- Wrap any grab/ragdoll-related controller method
     for name, fn in pairs(Controller) do
         if type(fn) == "function" and type(name) == "string" then
             local lower = name:lower()
@@ -251,6 +250,8 @@ if makeWritable(Controller) then
 end
 
 local godConn, deathConn, frameConn, stateConn
+local flyMode = 0
+local flySpeed = 60
 
 local function enforceHealth(hum)
     if not hum then return end
@@ -266,6 +267,17 @@ local function applyHeight(hum)
     hum.HipHeight       = (hum.HipHeight or 2) * HEIGHT_MULT
 end
 
+local function forceOwnership()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    if root:GetNetworkOwner() ~= LocalPlayer then
+        pcall(function() root:SetNetworkOwner(LocalPlayer) end)
+        print("[Avellé] Forced network ownership to local player")
+    end
+end
+
 local function hookGodmode(char)
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
@@ -278,6 +290,7 @@ local function hookGodmode(char)
     hum.MaxHealth = HEALTH_TARGET
     hum.Health = HEALTH_TARGET
     applyHeight(hum)
+    forceOwnership()
 
     hum.Jumping:Connect(function()
         lastJumpAt = tick()
@@ -293,9 +306,7 @@ local function hookGodmode(char)
     end)
 
     godConn = hum.HealthChanged:Connect(function(hp)
-        if hp < HEALTH_TARGET then
-            enforceHealth(hum)
-        end
+        if hp < HEALTH_TARGET then enforceHealth(hum) end
     end)
 
     deathConn = hum.Died:Connect(function()
@@ -323,7 +334,6 @@ local function hookGodmode(char)
             if hum.PlatformStand and flyMode == 0 then
                 hum.PlatformStand = false
             end
-            -- Clear any ragdoll/unconscious attributes
             if char:GetAttribute("Unconscious") == true then
                 char:SetAttribute("Unconscious", false)
             end
@@ -331,12 +341,24 @@ local function hookGodmode(char)
     end)
 end
 
-if LocalPlayer.Character then hookGodmode(LocalPlayer.Character) end
-LocalPlayer.CharacterAdded:Connect(hookGodmode)
+local function reinit()
+    print("[Avellé] Re-initializing on character spawn")
+    flyMode = 0
+    hookGodmode(LocalPlayer.Character)
+    if makeWritable(Controller) then
+        local origNew = Controller.new
+        Controller.new = function(char, opts, ...)
+            local ctrl = origNew(char, opts, ...)
+            if char == LocalPlayer.Character and type(opts) == "table" then
+                wrapOnHit(opts)
+            end
+            return ctrl
+        end
+    end
+end
 
--- Fly modes
-local flyMode = 0
-local flySpeed = 60
+if LocalPlayer.Character then hookGodmode(LocalPlayer.Character) end
+LocalPlayer.CharacterAdded:Connect(reinit)
 
 local function getInputVector()
     local cam = Workspace.CurrentCamera
@@ -450,7 +472,6 @@ env.__HPHubStop = function()
 end
 
 print("[Avellé] 8000 outgoing, 100000000 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150.")
-print("[Avellé] Grab/ragdoll immunity: controller grab methods wrapped, states forced, attributes cleared.")
-print("[Avellé] Headshot guard: head/neck impulse zeroed + instant Dead-state cancel + health clamp.")
+print("[Avellé] Old-server resilience: re-init on respawn, network ownership forced, controller re-wrapped.")
 print("[Avellé] 1 = CFrame fly, 2 = state fly, 3 = antigravity fly, T = fly off.")
 print("[Avellé] H = hitbox extender, V = vertical launch.")

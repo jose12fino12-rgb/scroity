@@ -102,12 +102,11 @@ local BASE_WALK   = origConfig.WalkSpeed   or 16
 local BASE_SPRINT = origConfig.SprintSpeed or 24
 local BASE_JUMP   = origConfig.JumpVelocity or 50
 
--- Outgoing: 8000
-local FORCE = 8000
-targetCfg.KnockbackSpeed    = FORCE
-targetCfg.KnockbackMax      = FORCE
+-- Outgoing: 9500
+targetCfg.KnockbackSpeed    = 9500
+targetCfg.KnockbackMax      = 9500
 targetCfg.KnockbackLift     = 0.7
-targetCfg.StrengthKnockback = FORCE
+targetCfg.StrengthKnockback = 9500
 
 -- Grab strength
 targetCfg.GrabStrength      = 150
@@ -128,19 +127,13 @@ targetCfg.UprightGain       = (origConfig.UprightGain or 1) * 2
 targetCfg.BalanceRecovery   = 100
 targetCfg.BodyHitMinImpulse = 9e9
 targetCfg.BodyHitCooldown   = 9e9
-targetCfg.FlySpeed          = 120
-
--- Height settings
-local HEIGHT_MULT = 1.5
-targetCfg.HeightScale = HEIGHT_MULT
-targetCfg.Height      = HEIGHT_MULT
+targetCfg.FlySpeed          = 45
 
 -- Toggle state
 local hitboxEnabled   = false
 local verticalLaunch  = false
 local HITBOX_RANGE    = 12
-local LAUNCH_SPEED    = FORCE
-local flyState        = false
+local LAUNCH_SPEED    = 9500
 
 local wrappedOnHits = setmetatable({}, { __mode = "k" })
 
@@ -178,6 +171,9 @@ local function wrapOnHit(opts)
                 if torso then
                     local dist = (torso.Position - handPos).Magnitude
                     if dist <= HITBOX_RANGE then
+                        local maxAllowed  = targetCfg.MaxHitSpeed or LAUNCH_SPEED
+                        local minAllowed  = targetCfg.MinHitSpeed or 5
+                        local targetSpeed = math.clamp(LAUNCH_SPEED, minAllowed, maxAllowed)
                         local dir
                         if verticalLaunch then
                             dir = Vector3.new(0, 1, 0)
@@ -185,7 +181,7 @@ local function wrapOnHit(opts)
                             dir = (torso.Position - handPos).Unit
                         end
                         local cloned = table.clone(hitData)
-                        cloned.velocity = dir * LAUNCH_SPEED
+                        cloned.velocity = dir * targetSpeed
                         cloned.target = torso
                         return origOnHit(cloned, ...)
                     end
@@ -194,9 +190,12 @@ local function wrapOnHit(opts)
         end
 
         if typeof(hitData.velocity) == "Vector3" then
+            local maxAllowed  = targetCfg.MaxHitSpeed or 9500
+            local minAllowed  = targetCfg.MinHitSpeed or 5
+            local targetSpeed = math.clamp(9500, minAllowed, maxAllowed)
             local dir = hitData.velocity.Magnitude > 0.01 and hitData.velocity.Unit or Vector3.new(0, 0, -1)
             local cloned = table.clone(hitData)
-            cloned.velocity = dir * FORCE
+            cloned.velocity = dir * targetSpeed
             return origOnHit(cloned, ...)
         end
 
@@ -237,6 +236,7 @@ if makeWritable(Controller) then
                 if typeof(extraVel)   == "Vector3" then extraVel   = extraVel   * mult end
                 if type(getUpLoss)   == "number"  then getUpLoss   = getUpLoss  * mult end
                 if type(balanceLoss) == "number"  then balanceLoss = balanceLoss * mult end
+                -- Headshot-specific: kill any impulse regardless
                 if part and part.Name == "Head" then
                     impulse = Vector3.new(0, 0, 0)
                     extraVel = Vector3.new(0, 0, 0)
@@ -247,7 +247,7 @@ if makeWritable(Controller) then
     end
 end
 
--- Godmode + height
+-- Godmode: health clamp + death cancel + per-frame guard
 local godConn, deathConn, frameConn
 local HEALTH_TARGET = 1500
 
@@ -261,14 +261,6 @@ local function enforceHealth(hum)
     end
 end
 
-local function applyHeight(hum)
-    if not hum then return end
-    hum.BodyHeightScale = HEIGHT_MULT
-    hum.BodyDepthScale  = HEIGHT_MULT
-    hum.BodyWidthScale  = HEIGHT_MULT
-    hum.HipHeight       = (hum.HipHeight or 2) * HEIGHT_MULT
-end
-
 local function hookGodmode(char)
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
@@ -279,7 +271,6 @@ local function hookGodmode(char)
 
     hum.MaxHealth = HEALTH_TARGET
     hum.Health = HEALTH_TARGET
-    applyHeight(hum)
 
     godConn = hum.HealthChanged:Connect(function(hp)
         if hp < HEALTH_TARGET then
@@ -288,6 +279,7 @@ local function hookGodmode(char)
     end)
 
     deathConn = hum.Died:Connect(function()
+        -- Cancel death: restore health and force running state
         task.wait()
         if hum.Parent then
             hum.MaxHealth = HEALTH_TARGET
@@ -310,7 +302,9 @@ if LocalPlayer.Character then
 end
 LocalPlayer.CharacterAdded:Connect(hookGodmode)
 
--- Fly: original mechanism (attribute + FlySpeed)
+-- T toggles fly
+local flyState = false
+
 local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.T then
@@ -318,7 +312,7 @@ local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcesse
         local char = LocalPlayer.Character
         if char then
             char:SetAttribute("HP_Fly", flyState)
-            targetCfg.FlySpeed = 120
+            targetCfg.FlySpeed = 45
         end
         print("[Avellé] Fly: " .. (flyState and "ON" or "OFF"))
     elseif input.KeyCode == Enum.KeyCode.H then
@@ -332,7 +326,7 @@ end)
 
 LocalPlayer.CharacterAdded:Connect(function(char)
     char:SetAttribute("HP_Fly", flyState)
-    targetCfg.FlySpeed = 120
+    targetCfg.FlySpeed = 45
 end)
 
 env.__HPHubStop = function()
@@ -344,5 +338,6 @@ env.__HPHubStop = function()
     if char then char:SetAttribute("HP_Fly", false) end
 end
 
-print("[Avellé] 8000 outgoing, 1500 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150.")
-print("[Avellé] T = fly (native, HP_Fly attribute), H = hitbox extender, V = vertical launch.")
+print("[Avellé] 9500 outgoing, 1500 HP godmode, speed 1.3x, jump 1.2x, grab 150, fly 45.")
+print("[Avellé] T = fly, H = hitbox extender, V = vertical launch.")
+print("[Avellé] Godmode: per-frame health clamp + death cancel + headshot zero.")

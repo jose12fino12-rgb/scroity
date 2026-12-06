@@ -130,7 +130,7 @@ local hitboxEnabled   = false
 local verticalLaunch  = false
 local HITBOX_RANGE    = 12
 local LAUNCH_SPEED    = FORCE
-local HEALTH_TARGET   = 500000
+local HEALTH_TARGET   = 100000000
 local lastJumpAt      = 0
 local JUMP_RAGDOLL_WINDOW = 1.5
 
@@ -214,9 +214,12 @@ if makeWritable(Controller) then
                 if typeof(extraVel)   == "Vector3" then extraVel   = extraVel   * mult end
                 if type(getUpLoss)   == "number"  then getUpLoss   = getUpLoss  * mult end
                 if type(balanceLoss) == "number"  then balanceLoss = balanceLoss * mult end
-                if part and part.Name == "Head" then
-                    impulse = Vector3.new(0, 0, 0)
-                    extraVel = Vector3.new(0, 0, 0)
+                if part then
+                    local pname = part.Name:lower()
+                    if pname:find("head") or pname:find("neck") then
+                        impulse = Vector3.new(0, 0, 0)
+                        extraVel = Vector3.new(0, 0, 0)
+                    end
                 end
             end
             return origReceiveHit(self, part, impulse, getUpLoss, balanceLoss, extraVel, localPos, ...)
@@ -230,9 +233,24 @@ if makeWritable(Controller) then
             return origDetect(self, ...)
         end
     end
+
+    -- Wrap any grab/ragdoll-related controller method
+    for name, fn in pairs(Controller) do
+        if type(fn) == "function" and type(name) == "string" then
+            local lower = name:lower()
+            if lower:find("ragdoll") or lower:find("grab") or lower:find("knockdown") or lower:find("stun") then
+                local origFn = fn
+                Controller[name] = function(self, ...)
+                    if self and self.char == LocalPlayer.Character then return end
+                    return origFn(self, ...)
+                end
+                print("[Avellé] Wrapped Controller." .. name)
+            end
+        end
+    end
 end
 
-local godConn, deathConn, frameConn
+local godConn, deathConn, frameConn, stateConn
 
 local function enforceHealth(hum)
     if not hum then return end
@@ -252,6 +270,7 @@ local function hookGodmode(char)
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
     if frameConn then frameConn:Disconnect() end
+    if stateConn then stateConn:Disconnect() end
 
     local hum = char:WaitForChild("Humanoid", 5)
     if not hum then return end
@@ -264,8 +283,19 @@ local function hookGodmode(char)
         lastJumpAt = tick()
     end)
 
+    stateConn = hum.StateChanged:Connect(function(_, newState)
+        if newState == Enum.HumanoidStateType.Dead then
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.Running)
+            end)
+            hum.Health = HEALTH_TARGET
+        end
+    end)
+
     godConn = hum.HealthChanged:Connect(function(hp)
-        if hp < HEALTH_TARGET then enforceHealth(hum) end
+        if hp < HEALTH_TARGET then
+            enforceHealth(hum)
+        end
     end)
 
     deathConn = hum.Died:Connect(function()
@@ -281,7 +311,6 @@ local function hookGodmode(char)
         if hum.Parent then
             if hum.Health < HEALTH_TARGET then enforceHealth(hum) end
             if hum.BodyHeightScale ~= HEIGHT_MULT then applyHeight(hum) end
-            -- Ragdoll guard: cancel ragdoll unless it's within the jump window
             local state = hum:GetState()
             if (state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown) then
                 if tick() - lastJumpAt > JUMP_RAGDOLL_WINDOW then
@@ -290,6 +319,13 @@ local function hookGodmode(char)
                         hum.PlatformStand = false
                     end)
                 end
+            end
+            if hum.PlatformStand and flyMode == 0 then
+                hum.PlatformStand = false
+            end
+            -- Clear any ragdoll/unconscious attributes
+            if char:GetAttribute("Unconscious") == true then
+                char:SetAttribute("Unconscious", false)
             end
         end
     end)
@@ -410,9 +446,11 @@ env.__HPHubStop = function()
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
     if frameConn then frameConn:Disconnect() end
+    if stateConn then stateConn:Disconnect() end
 end
 
-print("[Avellé] 8000 outgoing, 500000 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150.")
-print("[Avellé] Ragdoll guard: grabs and floor slams cancelled. Jump ragdoll preserved (1.5s window).")
+print("[Avellé] 8000 outgoing, 100000000 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150.")
+print("[Avellé] Grab/ragdoll immunity: controller grab methods wrapped, states forced, attributes cleared.")
+print("[Avellé] Headshot guard: head/neck impulse zeroed + instant Dead-state cancel + health clamp.")
 print("[Avellé] 1 = CFrame fly, 2 = state fly, 3 = antigravity fly, T = fly off.")
 print("[Avellé] H = hitbox extender, V = vertical launch.")

@@ -15,7 +15,6 @@ end
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService  = game:GetService("UserInputService")
-local RunService        = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -97,26 +96,15 @@ end
 
 swapCfgUpvalues(origConfig, targetCfg)
 
--- Base values from the real config before we touch anything
-local BASE_WALK   = origConfig.WalkSpeed   or 16
-local BASE_SPRINT = origConfig.SprintSpeed or 24
-local BASE_JUMP   = origConfig.JumpVelocity or 50
-
--- Outgoing: 9500
-targetCfg.KnockbackSpeed    = 9500
-targetCfg.KnockbackMax      = 9500
+-- Outgoing: 2400
+targetCfg.KnockbackSpeed    = 2400
+targetCfg.KnockbackMax      = 2400
 targetCfg.KnockbackLift     = 0.7
-targetCfg.StrengthKnockback = 9500
+targetCfg.StrengthKnockback = 2400
 
 -- Grab strength
 targetCfg.GrabStrength      = 150
 targetCfg.GrabForce         = 150
-
--- Movement multipliers
-targetCfg.WalkSpeed         = BASE_WALK   * 1.3
-targetCfg.SprintSpeed       = BASE_SPRINT * 1.3
-targetCfg.MoveAcceleration  = (origConfig.MoveAcceleration or 50) * 1.3
-targetCfg.JumpVelocity      = BASE_JUMP   * 1.2
 
 -- Incoming: unbreakable balance
 targetCfg.FallAngle         = 180
@@ -129,76 +117,22 @@ targetCfg.BodyHitMinImpulse = 9e9
 targetCfg.BodyHitCooldown   = 9e9
 targetCfg.FlySpeed          = 45
 
--- Toggle state
-local hitboxEnabled   = false
-local verticalLaunch  = false
-local HITBOX_RANGE    = 12
-local LAUNCH_SPEED    = 9500
-
 local wrappedOnHits = setmetatable({}, { __mode = "k" })
-
-local function getHandPos()
-    local char = LocalPlayer.Character
-    if not char then return nil end
-    local l = char:FindFirstChild("LeftHand")
-    local r = char:FindFirstChild("RightHand")
-    if l and r then
-        return (l.Position + r.Position) * 0.5
-    end
-    return l and l.Position or r and r.Position
-end
 
 local function wrapOnHit(opts)
     if type(opts) ~= "table" or type(opts.onHit) ~= "function" or wrappedOnHits[opts] then return end
     wrappedOnHits[opts] = true
     local origOnHit = opts.onHit
     opts.onHit = function(hitData, ...)
-        if type(hitData) ~= "table" then
-            return origOnHit(hitData, ...)
-        end
-
-        if verticalLaunch and typeof(hitData.velocity) == "Vector3" then
-            local cloned = table.clone(hitData)
-            cloned.velocity = Vector3.new(0, LAUNCH_SPEED, 0)
-            return origOnHit(cloned, ...)
-        end
-
-        if hitboxEnabled and typeof(hitData.velocity) == "Vector3" then
-            local handPos = getHandPos()
-            local targetChar = hitData.character
-            if handPos and targetChar and targetChar ~= LocalPlayer.Character then
-                local torso = targetChar:FindFirstChild("UpperTorso") or targetChar:FindFirstChild("LowerTorso")
-                if torso then
-                    local dist = (torso.Position - handPos).Magnitude
-                    if dist <= HITBOX_RANGE then
-                        local maxAllowed  = targetCfg.MaxHitSpeed or LAUNCH_SPEED
-                        local minAllowed  = targetCfg.MinHitSpeed or 5
-                        local targetSpeed = math.clamp(LAUNCH_SPEED, minAllowed, maxAllowed)
-                        local dir
-                        if verticalLaunch then
-                            dir = Vector3.new(0, 1, 0)
-                        else
-                            dir = (torso.Position - handPos).Unit
-                        end
-                        local cloned = table.clone(hitData)
-                        cloned.velocity = dir * targetSpeed
-                        cloned.target = torso
-                        return origOnHit(cloned, ...)
-                    end
-                end
-            end
-        end
-
-        if typeof(hitData.velocity) == "Vector3" then
-            local maxAllowed  = targetCfg.MaxHitSpeed or 9500
+        if type(hitData) == "table" and typeof(hitData.velocity) == "Vector3" then
+            local maxAllowed  = targetCfg.MaxHitSpeed or 2400
             local minAllowed  = targetCfg.MinHitSpeed or 5
-            local targetSpeed = math.clamp(9500, minAllowed, maxAllowed)
+            local targetSpeed = math.clamp(2400, minAllowed, maxAllowed)
             local dir = hitData.velocity.Magnitude > 0.01 and hitData.velocity.Unit or Vector3.new(0, 0, -1)
             local cloned = table.clone(hitData)
             cloned.velocity = dir * targetSpeed
             return origOnHit(cloned, ...)
         end
-
         return origOnHit(hitData, ...)
     end
 end
@@ -216,7 +150,7 @@ if type(getgc) == "function" and LocalPlayer.Character then
     end
 end
 
--- Hook new controllers + zero incoming (including head)
+-- Hook new controllers + zero incoming
 if makeWritable(Controller) then
     local origNew = Controller.new
     Controller.new = function(char, opts, ...)
@@ -236,63 +170,22 @@ if makeWritable(Controller) then
                 if typeof(extraVel)   == "Vector3" then extraVel   = extraVel   * mult end
                 if type(getUpLoss)   == "number"  then getUpLoss   = getUpLoss  * mult end
                 if type(balanceLoss) == "number"  then balanceLoss = balanceLoss * mult end
-                -- Headshot-specific: kill any impulse regardless
-                if part and part.Name == "Head" then
-                    impulse = Vector3.new(0, 0, 0)
-                    extraVel = Vector3.new(0, 0, 0)
-                end
             end
             return origReceiveHit(self, part, impulse, getUpLoss, balanceLoss, extraVel, localPos, ...)
         end
     end
 end
 
--- Godmode: health clamp + death cancel + per-frame guard
-local godConn, deathConn, frameConn
-local HEALTH_TARGET = 1500
-
-local function enforceHealth(hum)
-    if not hum then return end
-    if hum.Health < HEALTH_TARGET then
-        hum.Health = HEALTH_TARGET
-    end
-    if hum.MaxHealth ~= HEALTH_TARGET then
-        hum.MaxHealth = HEALTH_TARGET
-    end
-end
-
+-- Godmode: restore health if it drops
+local godConn
 local function hookGodmode(char)
     if godConn then godConn:Disconnect() end
-    if deathConn then deathConn:Disconnect() end
-    if frameConn then frameConn:Disconnect() end
-
     local hum = char:WaitForChild("Humanoid", 5)
     if not hum then return end
-
-    hum.MaxHealth = HEALTH_TARGET
-    hum.Health = HEALTH_TARGET
-
+    local maxHp = hum.MaxHealth
     godConn = hum.HealthChanged:Connect(function(hp)
-        if hp < HEALTH_TARGET then
-            enforceHealth(hum)
-        end
-    end)
-
-    deathConn = hum.Died:Connect(function()
-        -- Cancel death: restore health and force running state
-        task.wait()
-        if hum.Parent then
-            hum.MaxHealth = HEALTH_TARGET
-            hum.Health = HEALTH_TARGET
-            pcall(function()
-                hum:ChangeState(Enum.HumanoidStateType.Running)
-            end)
-        end
-    end)
-
-    frameConn = RunService.Heartbeat:Connect(function()
-        if hum.Parent and hum.Health < HEALTH_TARGET then
-            enforceHealth(hum)
+        if hp < maxHp then
+            hum.Health = maxHp
         end
     end)
 end
@@ -304,8 +197,7 @@ LocalPlayer.CharacterAdded:Connect(hookGodmode)
 
 -- T toggles fly
 local flyState = false
-
-local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+local flyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.T then
         flyState = not flyState
@@ -315,12 +207,6 @@ local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcesse
             targetCfg.FlySpeed = 45
         end
         print("[Avellé] Fly: " .. (flyState and "ON" or "OFF"))
-    elseif input.KeyCode == Enum.KeyCode.H then
-        hitboxEnabled = not hitboxEnabled
-        print("[Avellé] Hitbox extender: " .. (hitboxEnabled and "ON" or "OFF"))
-    elseif input.KeyCode == Enum.KeyCode.V then
-        verticalLaunch = not verticalLaunch
-        print("[Avellé] Vertical launch: " .. (verticalLaunch and "ON" or "OFF"))
     end
 end)
 
@@ -330,14 +216,10 @@ LocalPlayer.CharacterAdded:Connect(function(char)
 end)
 
 env.__HPHubStop = function()
-    keyConn:Disconnect()
+    flyConn:Disconnect()
     if godConn then godConn:Disconnect() end
-    if deathConn then deathConn:Disconnect() end
-    if frameConn then frameConn:Disconnect() end
     local char = LocalPlayer.Character
     if char then char:SetAttribute("HP_Fly", false) end
 end
 
-print("[Avellé] 9500 outgoing, 1500 HP godmode, speed 1.3x, jump 1.2x, grab 150, fly 45.")
-print("[Avellé] T = fly, H = hitbox extender, V = vertical launch.")
-print("[Avellé] Godmode: per-frame health clamp + death cancel + headshot zero.")
+print("[Avellé] 2400 outgoing, godmode, grab 150, fly 45. T toggles fly.")

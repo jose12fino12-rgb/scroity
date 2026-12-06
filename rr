@@ -1,18 +1,136 @@
-local flyState = false
-local flyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    if input.KeyCode == Enum.KeyCode.T then
-        flyState = not flyState
-        local char = LocalPlayer.Character
-        if char then
-            char:SetAttribute("HP_Fly", flyState)
-            targetCfg.FlySpeed = 120
-        end
-        print("[Avellé] Fly: " .. (flyState and "ON" or "OFF"))
-    end
-end)
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer       = Players.LocalPlayer
 
-LocalPlayer.CharacterAdded:Connect(function(char)
-    char:SetAttribute("HP_Fly", flyState)
-    targetCfg.FlySpeed = 120
-end)
+local HalfPunch  = ReplicatedStorage:WaitForChild("HalfPunch")
+local Controller = require(HalfPunch:WaitForChild("Controller"))
+local Config     = require(HalfPunch:WaitForChild("Config"))
+
+local function header(name)
+    print("\n=== " .. name .. " ===")
+end
+
+header("CONTROLLER KEYS AND TYPES")
+for k, v in pairs(Controller) do
+    print(string.format("%-30s %s", tostring(k), typeof(v)))
+end
+
+header("CONFIG KEYS CONTAINING FLY / HEIGHT / SCALE / SPEED / JUMP")
+for k, v in pairs(Config) do
+    if type(k) == "string" then
+        local lower = k:lower()
+        if lower:find("fly") or lower:find("height") or lower:find("scale")
+            or lower:find("speed") or lower:find("jump") or lower:find("grab") then
+            print(string.format("%-35s %s", k, tostring(v)))
+        end
+    end
+end
+
+header("CONTROLLER METHODS REFERENCING FLY / HEIGHT / SCALE IN UPVALUES")
+if debug and debug.getupvalues then
+    for k, v in pairs(Controller) do
+        if type(v) == "function" then
+            local ok, ups = pcall(debug.getupvalues, v)
+            if ok and type(ups) == "table" then
+                for i, up in pairs(ups) do
+                    if type(up) == "table" then
+                        for kk, vv in pairs(up) do
+                            if type(kk) == "string" then
+                                local lower = kk:lower()
+                                if lower:find("fly") or lower:find("height") or lower:find("scale") then
+                                    print(string.format("%s -> upvalue[%d].%s = %s", k, i, kk, tostring(vv)))
+                                end
+                            end
+                        end
+                    elseif type(up) == "string" then
+                        local lower = up:lower()
+                        if lower:find("fly") or lower:find("height") then
+                            print(string.format("%s -> upvalue[%d] (string) = %s", k, i, up))
+                        end
+                    end
+                end
+            end
+        end
+    end
+else
+    print("debug.getupvalues not available in this executor")
+end
+
+header("CHARACTER ATTRIBUTES")
+local char = LocalPlayer.Character
+if char then
+    for k, v in pairs(char:GetAttributes()) do
+        print(string.format("%-30s %s", k, tostring(v)))
+    end
+else
+    print("No character loaded")
+end
+
+header("HUMANOID ATTRIBUTES")
+if char then
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        for k, v in pairs(hum:GetAttributes()) do
+            print(string.format("%-30s %s", k, tostring(v)))
+        end
+        print("Humanoid state:", hum:GetState())
+        print("Humanoid PlatformStand:", hum.PlatformStand)
+        print("Humanoid WalkSpeed:", hum.WalkSpeed)
+        print("Humanoid JumpPower:", hum.JumpPower)
+        print("Humanoid JumpHeight:", hum.JumpHeight)
+        print("Humanoid HipHeight:", hum.HipHeight)
+        print("Humanoid BodyHeightScale:", hum.BodyHeightScale)
+        print("Humanoid BodyWidthScale:", hum.BodyWidthScale)
+        print("Humanoid BodyDepthScale:", hum.BodyDepthScale)
+    else
+        print("No humanoid")
+    end
+end
+
+header("PLAYER ATTRIBUTES")
+for k, v in pairs(LocalPlayer:GetAttributes()) do
+    print(string.format("%-30s %s", k, tostring(v)))
+end
+
+header("CHARACTER CHILDREN (NAMES)")
+if char then
+    for _, child in ipairs(char:GetChildren()) do
+        print(child.Name, child.ClassName)
+    end
+end
+
+header("BODYMOVERS ON CHARACTER")
+if char then
+    for _, child in ipairs(char:GetDescendants()) do
+        if child:IsA("BodyMover") then
+            print(child.Name, child.ClassName, "Parent:", child.Parent and child.Parent.Name)
+        end
+    end
+end
+
+header("CONTROLLER.STEP UPVALUES (full dump)")
+if debug and debug.getupvalues and Controller.step then
+    local ok, ups = pcall(debug.getupvalues, Controller.step)
+    if ok and type(ups) == "table" then
+        for i, v in pairs(ups) do
+            print(string.format("[%d] %s = %s", i, typeof(v), tostring(v)))
+        end
+    end
+else
+    print("step upvalues unavailable")
+end
+
+header("CONTROLLER.RECEIVEHIT UPVALUES (full dump)")
+if debug and debug.getupvalues and Controller.receiveHit then
+    local ok, ups = pcall(debug.getupvalues, Controller.receiveHit)
+    if ok and type(ups) == "table" then
+        for i, v in pairs(ups) do
+            print(string.format("[%d] %s = %s", i, typeof(v), tostring(v)))
+        end
+    end
+else
+    print("receiveHit upvalues unavailable")
+end
+
+header("DONE")
+print("Paste this entire output back.")

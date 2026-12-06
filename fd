@@ -15,6 +15,8 @@ end
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService  = game:GetService("UserInputService")
+local RunService        = game:GetService("RunService")
+local Workspace         = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -96,17 +98,21 @@ end
 
 swapCfgUpvalues(origConfig, targetCfg)
 
--- Outgoing: 2400
-targetCfg.KnockbackSpeed    = 2400
-targetCfg.KnockbackMax      = 2400
-targetCfg.KnockbackLift     = 0.7
-targetCfg.StrengthKnockback = 2400
+local BASE_WALK   = origConfig.WalkSpeed   or 16
+local BASE_SPRINT = origConfig.SprintSpeed or 24
+local BASE_JUMP   = origConfig.JumpVelocity or 50
 
--- Grab strength
+local FORCE = 8000
+targetCfg.KnockbackSpeed    = FORCE
+targetCfg.KnockbackMax      = FORCE
+targetCfg.KnockbackLift     = 0.7
+targetCfg.StrengthKnockback = FORCE
 targetCfg.GrabStrength      = 150
 targetCfg.GrabForce         = 150
-
--- Incoming: unbreakable balance
+targetCfg.WalkSpeed         = BASE_WALK   * 1.3
+targetCfg.SprintSpeed       = BASE_SPRINT * 1.3
+targetCfg.MoveAcceleration  = (origConfig.MoveAcceleration or 50) * 1.3
+targetCfg.JumpVelocity      = BASE_JUMP   * 1.2
 targetCfg.FallAngle         = 180
 targetCfg.FallAngleDown     = 180
 targetCfg.KnockdownPush     = 0
@@ -115,29 +121,65 @@ targetCfg.UprightGain       = (origConfig.UprightGain or 1) * 2
 targetCfg.BalanceRecovery   = 100
 targetCfg.BodyHitMinImpulse = 9e9
 targetCfg.BodyHitCooldown   = 9e9
-targetCfg.FlySpeed          = 45
+
+local HEIGHT_MULT = 1.5
+targetCfg.HeightScale = HEIGHT_MULT
+targetCfg.Height      = HEIGHT_MULT
+
+local hitboxEnabled   = false
+local verticalLaunch  = false
+local HITBOX_RANGE    = 12
+local LAUNCH_SPEED    = FORCE
 
 local wrappedOnHits = setmetatable({}, { __mode = "k" })
+
+local function getHandPos()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    local l = char:FindFirstChild("LeftHand")
+    local r = char:FindFirstChild("RightHand")
+    if l and r then return (l.Position + r.Position) * 0.5 end
+    return l and l.Position or r and r.Position
+end
 
 local function wrapOnHit(opts)
     if type(opts) ~= "table" or type(opts.onHit) ~= "function" or wrappedOnHits[opts] then return end
     wrappedOnHits[opts] = true
     local origOnHit = opts.onHit
     opts.onHit = function(hitData, ...)
-        if type(hitData) == "table" and typeof(hitData.velocity) == "Vector3" then
-            local maxAllowed  = targetCfg.MaxHitSpeed or 2400
-            local minAllowed  = targetCfg.MinHitSpeed or 5
-            local targetSpeed = math.clamp(2400, minAllowed, maxAllowed)
+        if type(hitData) ~= "table" then return origOnHit(hitData, ...) end
+        if verticalLaunch and typeof(hitData.velocity) == "Vector3" then
+            local cloned = table.clone(hitData)
+            cloned.velocity = Vector3.new(0, LAUNCH_SPEED, 0)
+            return origOnHit(cloned, ...)
+        end
+        if hitboxEnabled and typeof(hitData.velocity) == "Vector3" then
+            local handPos = getHandPos()
+            local targetChar = hitData.character
+            if handPos and targetChar and targetChar ~= LocalPlayer.Character then
+                local torso = targetChar:FindFirstChild("UpperTorso") or targetChar:FindFirstChild("LowerTorso")
+                if torso then
+                    local dist = (torso.Position - handPos).Magnitude
+                    if dist <= HITBOX_RANGE then
+                        local dir = verticalLaunch and Vector3.new(0, 1, 0) or (torso.Position - handPos).Unit
+                        local cloned = table.clone(hitData)
+                        cloned.velocity = dir * LAUNCH_SPEED
+                        cloned.target = torso
+                        return origOnHit(cloned, ...)
+                    end
+                end
+            end
+        end
+        if typeof(hitData.velocity) == "Vector3" then
             local dir = hitData.velocity.Magnitude > 0.01 and hitData.velocity.Unit or Vector3.new(0, 0, -1)
             local cloned = table.clone(hitData)
-            cloned.velocity = dir * targetSpeed
+            cloned.velocity = dir * FORCE
             return origOnHit(cloned, ...)
         end
         return origOnHit(hitData, ...)
     end
 end
 
--- Hook existing controllers
 if type(getgc) == "function" and LocalPlayer.Character then
     for _, obj in ipairs(getgc(true)) do
         if type(obj) == "table"
@@ -150,7 +192,6 @@ if type(getgc) == "function" and LocalPlayer.Character then
     end
 end
 
--- Hook new controllers + zero incoming
 if makeWritable(Controller) then
     local origNew = Controller.new
     Controller.new = function(char, opts, ...)
@@ -170,56 +211,189 @@ if makeWritable(Controller) then
                 if typeof(extraVel)   == "Vector3" then extraVel   = extraVel   * mult end
                 if type(getUpLoss)   == "number"  then getUpLoss   = getUpLoss  * mult end
                 if type(balanceLoss) == "number"  then balanceLoss = balanceLoss * mult end
+                if part and part.Name == "Head" then
+                    impulse = Vector3.new(0, 0, 0)
+                    extraVel = Vector3.new(0, 0, 0)
+                end
             end
             return origReceiveHit(self, part, impulse, getUpLoss, balanceLoss, extraVel, localPos, ...)
         end
     end
 end
 
--- Godmode: restore health if it drops
-local godConn
+local godConn, deathConn, frameConn
+local HEALTH_TARGET = 1500
+
+local function enforceHealth(hum)
+    if not hum then return end
+    if hum.Health < HEALTH_TARGET then hum.Health = HEALTH_TARGET end
+    if hum.MaxHealth ~= HEALTH_TARGET then hum.MaxHealth = HEALTH_TARGET end
+end
+
+local function applyHeight(hum)
+    if not hum then return end
+    hum.BodyHeightScale = HEIGHT_MULT
+    hum.BodyDepthScale  = HEIGHT_MULT
+    hum.BodyWidthScale  = HEIGHT_MULT
+    hum.HipHeight       = (hum.HipHeight or 2) * HEIGHT_MULT
+end
+
 local function hookGodmode(char)
     if godConn then godConn:Disconnect() end
+    if deathConn then deathConn:Disconnect() end
+    if frameConn then frameConn:Disconnect() end
+
     local hum = char:WaitForChild("Humanoid", 5)
     if not hum then return end
-    local maxHp = hum.MaxHealth
+
+    hum.MaxHealth = HEALTH_TARGET
+    hum.Health = HEALTH_TARGET
+    applyHeight(hum)
+
     godConn = hum.HealthChanged:Connect(function(hp)
-        if hp < maxHp then
-            hum.Health = maxHp
+        if hp < HEALTH_TARGET then enforceHealth(hum) end
+    end)
+
+    deathConn = hum.Died:Connect(function()
+        task.wait()
+        if hum.Parent then
+            hum.MaxHealth = HEALTH_TARGET
+            hum.Health = HEALTH_TARGET
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+        end
+    end)
+
+    frameConn = RunService.Heartbeat:Connect(function()
+        if hum.Parent then
+            if hum.Health < HEALTH_TARGET then enforceHealth(hum) end
+            if hum.BodyHeightScale ~= HEIGHT_MULT then applyHeight(hum) end
         end
     end)
 end
 
-if LocalPlayer.Character then
-    hookGodmode(LocalPlayer.Character)
-end
+if LocalPlayer.Character then hookGodmode(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(hookGodmode)
 
--- T toggles fly
-local flyState = false
-local flyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    if input.KeyCode == Enum.KeyCode.T then
-        flyState = not flyState
-        local char = LocalPlayer.Character
-        if char then
-            char:SetAttribute("HP_Fly", flyState)
-            targetCfg.FlySpeed = 45
+-- ============================================================
+-- FLY METHODS
+-- ============================================================
+
+local flyMode = 0  -- 0 = off, 1 = CFrame, 2 = state, 3 = antigravity
+local flySpeed = 60
+
+local function getInputVector()
+    local cam = Workspace.CurrentCamera
+    if not cam then return Vector3.zero end
+    local move = Vector3.zero
+    local look = cam.CFrame.LookVector
+    local right = cam.CFrame.RightVector
+    local keys = UserInputService:GetKeysPressed()
+    local pressed = {}
+    for _, k in ipairs(keys) do pressed[k.KeyCode] = true end
+    if pressed[Enum.KeyCode.W] then move = move + look end
+    if pressed[Enum.KeyCode.S] then move = move - look end
+    if pressed[Enum.KeyCode.D] then move = move + right end
+    if pressed[Enum.KeyCode.A] then move = move - right end
+    if pressed[Enum.KeyCode.Space] then move = move + Vector3.new(0, 1, 0) end
+    if pressed[Enum.KeyCode.LeftShift] then move = move - Vector3.new(0, 1, 0) end
+    return move
+end
+
+local function cleanupFly()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if root then
+        for _, bv in ipairs(root:GetChildren()) do
+            if bv:IsA("BodyVelocity") or bv:IsA("BodyGyro") then bv:Destroy() end
         end
-        print("[Avellé] Fly: " .. (flyState and "ON" or "OFF"))
+    end
+    if hum then
+        hum.PlatformStand = false
+        pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+    end
+    if root then
+        root.AssemblyLinearVelocity = Vector3.zero
+    end
+end
+
+local flyHeartbeat = RunService.Heartbeat:Connect(function()
+    if flyMode == 0 then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return end
+
+    local move = getInputVector()
+    local dt = RunService.Heartbeat:Wait() or 1/60
+    local cam = Workspace.CurrentCamera
+
+    if flyMode == 1 then
+        -- CFrame direct
+        local direction = move.Magnitude > 0 and move.Unit or Vector3.zero
+        if direction.Magnitude > 0 then
+            root.CFrame = root.CFrame + direction * flySpeed * (1/60)
+        end
+        hum.PlatformStand = true
+    elseif flyMode == 2 then
+        -- Humanoid state override
+        hum:ChangeState(Enum.HumanoidStateType.Flying)
+        hum.PlatformStand = false
+        if move.Magnitude > 0 then
+            root.AssemblyLinearVelocity = move.Unit * flySpeed
+        else
+            root.AssemblyLinearVelocity = Vector3.zero
+        end
+    elseif flyMode == 3 then
+        -- Antigravity + velocity
+        hum.PlatformStand = true
+        if move.Magnitude > 0 then
+            root.AssemblyLinearVelocity = move.Unit * flySpeed
+        else
+            root.AssemblyLinearVelocity = Vector3.zero
+        end
     end
 end)
 
-LocalPlayer.CharacterAdded:Connect(function(char)
-    char:SetAttribute("HP_Fly", flyState)
-    targetCfg.FlySpeed = 45
+local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.One then
+        cleanupFly()
+        flyMode = 1
+        print("[Avellé] Fly mode 1: CFrame direct")
+    elseif input.KeyCode == Enum.KeyCode.Two then
+        cleanupFly()
+        flyMode = 2
+        print("[Avellé] Fly mode 2: Humanoid Flying state")
+    elseif input.KeyCode == Enum.KeyCode.Three then
+        cleanupFly()
+        flyMode = 3
+        print("[Avellé] Fly mode 3: Antigravity + velocity")
+    elseif input.KeyCode == Enum.KeyCode.T then
+        cleanupFly()
+        flyMode = 0
+        print("[Avellé] Fly OFF")
+    elseif input.KeyCode == Enum.KeyCode.H then
+        hitboxEnabled = not hitboxEnabled
+        print("[Avellé] Hitbox extender: " .. (hitboxEnabled and "ON" or "OFF"))
+    elseif input.KeyCode == Enum.KeyCode.V then
+        verticalLaunch = not verticalLaunch
+        print("[Avellé] Vertical launch: " .. (verticalLaunch and "ON" or "OFF"))
+    end
 end)
 
 env.__HPHubStop = function()
-    flyConn:Disconnect()
+    keyConn:Disconnect()
+    flyHeartbeat:Disconnect()
+    cleanupFly()
     if godConn then godConn:Disconnect() end
-    local char = LocalPlayer.Character
-    if char then char:SetAttribute("HP_Fly", false) end
+    if deathConn then deathConn:Disconnect() end
+    if frameConn then frameConn:Disconnect() end
 end
 
-print("[Avellé] 2400 outgoing, godmode, grab 150, fly 45. T toggles fly.")
+print("[Avellé] 8000 outgoing, 1500 HP godmode, height 1.5x, speed 1.3x, jump 1.2x, grab 150.")
+print("[Avellé] 1 = CFrame fly, 2 = state fly, 3 = antigravity fly, T = fly off.")
+print("[Avellé] H = hitbox extender, V = vertical launch.")
+print("[Avellé] Test all three fly modes and tell me which one holds.")

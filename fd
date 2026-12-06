@@ -5,25 +5,49 @@ local Workspace        = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
 
-print("[diag] script loaded. placeid:", game.PlaceId)
-print("[diag] character:", tostring(LocalPlayer.Character))
+local screen = Instance.new("ScreenGui")
+screen.Name = "FlyDiag"
+screen.ResetOnSpawn = false
+screen.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local label = Instance.new("TextLabel")
+label.Size = UDim2.new(0, 400, 0, 300)
+label.Position = UDim2.new(0, 10, 0, 10)
+label.BackgroundTransparency = 0.3
+label.BackgroundColor3 = Color3.new(0, 0, 0)
+label.TextColor3 = Color3.new(1, 1, 1)
+label.TextXAlignment = Enum.TextXAlignment.Left
+label.TextYAlignment = Enum.TextYAlignment.Top
+label.Font = Enum.Font.Code
+label.TextSize = 14
+label.TextWrapped = true
+label.Text = "[diag] loaded\n"
+label.Parent = screen
+
+local lines = {"[diag] loaded"}
+
+local function log(msg)
+    table.insert(lines, tostring(msg))
+    if #lines > 20 then table.remove(lines, 1) end
+    label.Text = table.concat(lines, "\n")
+end
+
+log("placeid: " .. game.PlaceId)
+log("character: " .. tostring(LocalPlayer.Character ~= nil))
 
 local flyMode = 0
 
 local heartbeat = RunService.Heartbeat:Connect(function(dt)
     if flyMode == 0 then return end
     local char = LocalPlayer.Character
-    if not char then
-        print("[diag] no character")
-        return
-    end
+    if not char then log("no character") return end
     local root = char:FindFirstChild("HumanoidRootPart")
     local hum = char:FindFirstChildOfClass("Humanoid")
-    if not root then print("[diag] no root") return end
-    if not hum then print("[diag] no hum") return end
+    if not root then log("no root") return end
+    if not hum then log("no hum") return end
 
     local cam = Workspace.CurrentCamera
-    if not cam then print("[diag] no cam") return end
+    if not cam then log("no cam") return end
 
     local keys = UserInputService:GetKeysPressed()
     local pressed = {}
@@ -36,7 +60,7 @@ local heartbeat = RunService.Heartbeat:Connect(function(dt)
     if pressed[Enum.KeyCode.A] then move = move - cam.CFrame.RightVector end
     if pressed[Enum.KeyCode.Space] then move = move + Vector3.new(0,1,0) end
 
-    print("[diag] mode", flyMode, "move", move.Magnitude, "root", root.Position, "owner", tostring(root:GetNetworkOwner()))
+    log("mode " .. flyMode .. " move " .. string.format("%.2f", move.Magnitude) .. " owner " .. tostring(root:GetNetworkOwner()))
 
     if flyMode == 1 then
         if move.Magnitude > 0 then
@@ -56,17 +80,17 @@ UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.One then
         flyMode = 1
-        print("[diag] mode 1")
+        log("mode 1")
     elseif input.KeyCode == Enum.KeyCode.Two then
         flyMode = 2
-        print("[diag] mode 2")
+        log("mode 2")
     elseif input.KeyCode == Enum.KeyCode.Three then
         flyMode = 3
-        print("[diag] mode 3")
+        log("mode 3")
     elseif input.KeyCode == Enum.KeyCode.T then
         flyMode = 0
-        print("[diag] off")
+        log("off")
     end
 end)
 
-print("[diag] ready")
+log("ready")

@@ -826,5 +826,7 @@ env.__HPHubStop = function()
     if stateConn then stateConn:Disconnect() end
     if frameConn then frameConn:Disconnect() end
     local char = LocalPlayer.Character
-    if char then char:SetAttribute("HP_Fly", false) end
-    if gui then gui:Destroy
+    if gui then gui:Destroy() end
+end
+
+print("[Avellé] Fully loaded. Godmode, HP slider, ESP, fly, dash ready.")

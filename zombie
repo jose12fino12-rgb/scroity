@@ -838,4 +838,18 @@ end)
 
 LocalPlayer.CharacterAdded:Connect(function(char)
     char:SetAttribute("HP_Fly", flyState)
-   
+    targetCfg.FlySpeed = 45
+end)
+
+env.__HPHubStop = function()
+    keyConn:Disconnect()
+    guiKeyConn:Disconnect()
+    healthLoop:Disconnect()
+    renderConn:Disconnect()
+    clearESP()
+    if godConn then godConn:Disconnect() end
+    if deathConn then deathConn:Disconnect() end
+    if stateConn then stateConn:Disconnect() end
+    if frameConn then frameConn:Disconnect() end
+    local char = LocalPlayer.Character
+    if char then char:SetAttribute("HP

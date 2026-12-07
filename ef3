@@ -1,0 +1,115 @@
+-- ============================================================
+-- GODMODE STACK: ForceField + SetStateEnabled + Humanoid Replacement
+-- ============================================================
+
+local godmodeEnabled = false
+local currentHumanoid = nil
+
+local function pinHealth(hum)
+    if not hum then return end
+    if godmodeEnabled then
+        if hum.MaxHealth ~= math.huge then hum.MaxHealth = math.huge end
+        if hum.Health < math.huge then hum.Health = math.huge end
+    else
+        if hum.MaxHealth ~= HEALTH_TARGET then hum.MaxHealth = HEALTH_TARGET end
+        if hum.Health < HEALTH_TARGET then hum.Health = HEALTH_TARGET end
+    end
+end
+
+local function ensureForceField(char)
+    local ff = char:FindFirstChildOfClass("ForceField")
+    if not ff then
+        ff = Instance.new("ForceField")
+        ff.Visible = false
+        ff.Parent = char
+    end
+end
+
+local function setupHumanoid(hum, char)
+    if not hum or not hum.Parent then return end
+    currentHumanoid = hum
+
+    pcall(function()
+        hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+    end)
+
+    hum.MaxHealth = godmodeEnabled and math.huge or HEALTH_TARGET
+    hum.Health = godmodeEnabled and math.huge or HEALTH_TARGET
+
+    ensureForceField(char)
+
+    hum.HealthChanged:Connect(function(hp)
+        if godmodeEnabled then
+            if hp < math.huge then pinHealth(hum) end
+        else
+            if hp < HEALTH_TARGET then pinHealth(hum) end
+        end
+    end)
+
+    hum.StateChanged:Connect(function(_, newState)
+        if newState == Enum.HumanoidStateType.Dead
+            or newState == Enum.HumanoidStateType.Ragdoll
+            or newState == Enum.HumanoidStateType.FallingDown then
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.Running)
+                hum.PlatformStand = false
+            end)
+            if newState == Enum.HumanoidStateType.Dead then
+                hum.Health = godmodeEnabled and math.huge or HEALTH_TARGET
+            end
+        end
+    end)
+end
+
+local function replaceHumanoid(char)
+    if not char then return end
+    local oldHum = char:FindFirstChildOfClass("Humanoid")
+    if not oldHum then return end
+
+    baseHealth = oldHum.MaxHealth > 0 and oldHum.MaxHealth or 1500
+    HEALTH_TARGET = baseHealth * hpMultiplier
+
+    local cloned = oldHum:Clone()
+    cloned.Parent = char
+
+    LocalPlayer.Character = nil
+    oldHum:Destroy()
+    LocalPlayer.Character = char
+
+    local cam = Workspace.CurrentCamera
+    if cam then
+        cam.CameraSubject = cloned
+    end
+
+    local animate = char:FindFirstChild("Animate")
+    if animate then
+        animate.Disabled = true
+        task.wait(0.07)
+        animate.Disabled = false
+    end
+
+    setupHumanoid(cloned, char)
+    print("[Avellé] Humanoid replaced. Dead state disabled on clone.")
+end
+
+local godLoop = RunService.Heartbeat:Connect(function()
+    if currentHumanoid and currentHumanoid.Parent then
+        pinHealth(currentHumanoid)
+        local char = currentHumanoid.Parent
+        if char and not char:FindFirstChildOfClass("ForceField") then
+            ensureForceField(char)
+        end
+        local state = currentHumanoid:GetState()
+        if state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown then
+            pcall(function()
+                currentHumanoid:ChangeState(Enum.HumanoidStateType.Running)
+                currentHumanoid.PlatformStand = false
+            end)
+        end
+        if char:GetAttribute("Unconscious") == true then
+            char:SetAttribute("Unconscious", false)
+        end
+    end
+end)

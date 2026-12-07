@@ -1,0 +1,103 @@
+-- ... [Keep all your core setup, Config clone, Controller swaps, and onHit / receiveHit wrappers here. Do not touch them.] ...
+
+-- ============================================================
+-- ZOMBIE MODE: 0 HP, Unkillable, No Respawn UI
+-- ============================================================
+
+local zombieMode = false
+local currentHumanoid = nil
+local godConn, stateConn, frameConn
+
+local function clearRespawnUI()
+    local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+    if playerGui then
+        for _, gui in ipairs(playerGui:GetChildren()) do
+            if gui.Name == "Retry" or gui.Name == "Respawn" or gui.Name == "DeathScreen" then
+                gui:Destroy()
+            end
+        end
+    end
+end
+
+local function applyZombieState(hum, char)
+    if not hum or not hum.Parent then return end
+    currentHumanoid = hum
+
+    -- 1. Force local death
+    if zombieMode then
+        hum.Health = 0
+        hum.MaxHealth = 0
+    else
+        hum.Health = 1500
+        hum.MaxHealth = 1500
+    end
+
+    -- 2. Disable respawn loading
+    LocalPlayer.CharacterAutoLoads = not zombieMode
+
+    -- 3. Clear UI
+    if zombieMode then
+        clearRespawnUI()
+    end
+
+    -- 4. Stop the game from actually killing the body
+    if godConn then godConn:Disconnect() end
+    if stateConn then stateConn:Disconnect() end
+    if frameConn then frameConn:Disconnect() end
+
+    stateConn = hum.StateChanged:Connect(function(_, newState)
+        if zombieMode then
+            if newState == Enum.HumanoidStateType.Dead then
+                -- Catch the death and revert it instantly while keeping HP at 0
+                task.wait()
+                pcall(function()
+                    hum:ChangeState(Enum.HumanoidStateType.Running)
+                    hum.PlatformStand = false
+                end)
+                hum.Health = 0
+            end
+        end
+    end)
+
+    frameConn = RunService.Heartbeat:Connect(function()
+        if hum.Parent then
+            if zombieMode then
+                hum.Health = 0
+                hum.MaxHealth = 0
+                if hum.PlatformStand then hum.PlatformStand = false end
+                local state = hum:GetState()
+                if state == Enum.HumanoidStateType.Dead or state == Enum.HumanoidStateType.Ragdoll then
+                    pcall(function()
+                        hum:ChangeState(Enum.HumanoidStateType.Running)
+                    end)
+                end
+                clearRespawnUI()
+            else
+                if hum.Health < 1500 then hum.Health = 1500 end
+            end
+        end
+    end)
+end
+
+local function hookZombie(char)
+    local hum = char:WaitForChild("Humanoid", 5)
+    if not hum then return end
+    applyZombieState(hum, char)
+end
+
+if LocalPlayer.Character then hookZombie(LocalPlayer.Character) end
+LocalPlayer.CharacterAdded:Connect(hookZombie)
+
+-- ... [Keep your root snapback, ESP, Dash, and GUI setup here.] ...
+
+-- In your GUI, add this toggle:
+makeToggle("Zombie Mode (0 HP)", zombieMode, function(v)
+    zombieMode = v
+    local char = LocalPlayer.Character
+    if char then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            applyZombieState(hum, char)
+        end
+    end
+end)

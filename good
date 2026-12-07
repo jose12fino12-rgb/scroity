@@ -709,7 +709,7 @@ makeToggle("Godmode", godmodeEnabled, function(v)
     godmodeEnabled = v
 end)
 
-makeToggle("Shatter Hit (Break All Bones)", shatterEnabled, function(v)
+makeToggle("Shatter Hit (Break Bones)", shatterEnabled, function(v)
     shatterEnabled = v
 end)
 
@@ -811,4 +811,10 @@ end)
 env.__HPHubStop = function()
     keyConn:Disconnect()
     guiKeyConn:Disconnect()
-   
+    healthLoop:Disconnect()
+    renderConn:Disconnect()
+    clearESP()
+    if godConn then godConn:Disconnect() end
+    if deathConn then deathConn:Disconnect() end
+    if stateConn then stateConn:Disconnect() end
+    if frameConn then frameConn:Disconnect() end

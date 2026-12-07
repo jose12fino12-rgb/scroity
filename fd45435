@@ -159,15 +159,30 @@ local function wrapOnHit(opts)
 
             if shatterEnabled and hitData.character then
                 local targetChar = hitData.character
+                
+                -- 1. Force the game to register max stagger
                 cloned.getUpLoss = 9999
                 cloned.balanceLoss = 9999
                 cloned.velocity = dir * 9999
+                
+                -- 2. Smash the ragdoll
+                local targetHum = targetChar:FindFirstChildOfClass("Humanoid")
+                if targetHum then
+                    targetHum.Health = 0
+                    pcall(function() targetHum:ChangeState(Enum.HumanoidStateType.Physics) end)
+                end
+                
+                -- 3. Destroy every joint we can find
                 for _, descendant in ipairs(targetChar:GetDescendants()) do
-                    if descendant:IsA("Motor6D") then
+                    if descendant:IsA("Motor6D") or descendant:IsA("WeldConstraint") then
                         descendant:Destroy()
                     end
                 end
-                pcall(function() targetChar:BreakJoints() end)
+                
+                -- 4. Break the root joints (the ultimate snap)
+                pcall(function()
+                    targetChar:BreakJoints()
+                end)
             end
 
             return origOnHit(cloned, ...)

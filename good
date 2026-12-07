@@ -1,3 +1,486 @@
+local PlaceId = 73547227876007
+
+if game.PlaceId ~= PlaceId then
+    if type(getgenv) == "function" then
+        local env = getgenv()
+        if type(env.__HPHubStop) == "function" then
+            pcall(env.__HPHubStop)
+            env.__HPHubStop = nil
+        end
+    end
+    warn(("[Avellé] Wrong game. This hub only runs on PlaceId %d (current: %d)."):format(PlaceId, game.PlaceId))
+    return
+end
+
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService  = game:GetService("UserInputService")
+local RunService        = game:GetService("RunService")
+local CoreGui           = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+
+local env = (type(getgenv) == "function" and getgenv()) or _G
+
+if type(env.__HPHubStop) == "function" then
+    pcall(env.__HPHubStop)
+end
+
+local HalfPunch  = ReplicatedStorage:WaitForChild("HalfPunch")
+local Config     = require(HalfPunch:WaitForChild("Config"))
+local Controller = require(HalfPunch:WaitForChild("Controller"))
+
+local setro       = setreadonly or (make_writeable and function(t, ro)
+    if ro then if make_readonly then make_readonly(t) end
+    else make_writeable(t) end
+end)
+local isFrozen    = table.isfrozen or function() return false end
+local getUpvalues = (debug and debug.getupvalues) or (type(getupvalues) == "function" and getupvalues)
+local setUpvalue  = (debug and debug.setupvalue)  or (type(setupvalue)  == "function" and setupvalue)
+
+local function makeWritable(tbl)
+    if type(tbl) ~= "table" then return false end
+    if isFrozen(tbl) and setro then pcall(setro, tbl, false) end
+    return not isFrozen(tbl)
+end
+
+local function deepClone(tbl, seen)
+    if type(tbl) ~= "table" then return tbl end
+    seen = seen or {}
+    if seen[tbl] then return seen[tbl] end
+    local copy = {}
+    seen[tbl] = copy
+    for k, v in pairs(tbl) do copy[k] = deepClone(v, seen) end
+    return copy
+end
+
+local function swapCfgUpvalues(origCfg, newCfg)
+    if newCfg == origCfg or not getUpvalues or not setUpvalue then return end
+    local visited = {}
+    local function swapFn(fn)
+        if type(fn) ~= "function" or visited[fn] then return end
+        visited[fn] = true
+        local ok, ups = pcall(getUpvalues, fn)
+        if not ok or type(ups) ~= "table" then return end
+        for i, v in pairs(ups) do
+            if v == origCfg then
+                pcall(setUpvalue, fn, i, newCfg)
+            elseif type(v) == "function" then
+                swapFn(v)
+            end
+        end
+    end
+    for _, v in pairs(Controller) do if type(v) == "function" then swapFn(v) end end
+    if type(getgc) == "function" then
+        for _, obj in ipairs(getgc(false)) do
+            if type(obj) == "function" and not visited[obj] then
+                local ok, ups = pcall(getUpvalues, obj)
+                if ok and type(ups) == "table" then
+                    for _, v in pairs(ups) do
+                        if v == origCfg then swapFn(obj) break end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local origConfig = Config
+local targetCfg  = env.__HPConfigClone or Config
+
+if not env.__HPConfigClone and not makeWritable(Config) then
+    targetCfg = deepClone(Config)
+    env.__HPConfigClone = targetCfg
+end
+if not env.__HPConfigClone then
+    env.__HPConfigClone = targetCfg
+end
+
+swapCfgUpvalues(origConfig, targetCfg)
+
+local BASE_WALK   = origConfig.WalkSpeed   or 16
+local BASE_SPRINT = origConfig.SprintSpeed or 24
+local BASE_JUMP   = origConfig.JumpVelocity or 50
+
+targetCfg.KnockbackSpeed    = 9500
+targetCfg.KnockbackMax      = 9500
+targetCfg.KnockbackLift     = 0.7
+targetCfg.StrengthKnockback = 9500
+targetCfg.GrabStrength      = 150
+targetCfg.GrabForce         = 150
+targetCfg.WalkSpeed         = BASE_WALK   * 1.3
+targetCfg.SprintSpeed       = BASE_SPRINT * 1.3
+targetCfg.MoveAcceleration  = (origConfig.MoveAcceleration or 50) * 1.3
+targetCfg.JumpVelocity      = BASE_JUMP   * 1.2
+targetCfg.FallAngle         = 180
+targetCfg.FallAngleDown     = 180
+targetCfg.KnockdownPush     = 0
+targetCfg.UprightTorque     = (origConfig.UprightTorque or 1) * 2.5
+targetCfg.UprightGain       = (origConfig.UprightGain or 1) * 2
+targetCfg.BalanceRecovery   = 100
+targetCfg.BodyHitMinImpulse = 9e9
+targetCfg.BodyHitCooldown   = 9e9
+targetCfg.FlySpeed          = 45
+
+local flyState        = false
+local espEnabled      = false
+local balanceEnabled  = true
+local headshotEnabled = true
+local FORCE           = 9500
+local noReaction      = true
+local godmodeEnabled  = false
+local shatterEnabled  = false
+
+local baseHealth      = 1500
+local hpMultiplier    = 1
+local HEALTH_TARGET   = baseHealth * hpMultiplier
+
+local wrappedOnHits = setmetatable({}, { __mode = "k" })
+
+local function wrapOnHit(opts)
+    if type(opts) ~= "table" or type(opts.onHit) ~= "function" or wrappedOnHits[opts] then return end
+    wrappedOnHits[opts] = true
+    local origOnHit = opts.onHit
+    opts.onHit = function(hitData, ...)
+        if type(hitData) == "table" and typeof(hitData.velocity) == "Vector3" then
+            local maxAllowed  = targetCfg.MaxHitSpeed or FORCE
+            local minAllowed  = targetCfg.MinHitSpeed or 5
+            local targetSpeed = math.clamp(FORCE, minAllowed, maxAllowed)
+            local dir = hitData.velocity.Magnitude > 0.01 and hitData.velocity.Unit or Vector3.new(0, 0, -1)
+            local cloned = table.clone(hitData)
+            cloned.velocity = dir * targetSpeed
+            
+            if headshotEnabled and hitData.character then
+                local head = hitData.character:FindFirstChild("Head")
+                if head and head:IsA("BasePart") then
+                    cloned.target = head
+                end
+            end
+
+            if shatterEnabled and hitData.character then
+                local targetChar = hitData.character
+                cloned.getUpLoss = 9999
+                cloned.balanceLoss = 9999
+                cloned.velocity = dir * 9999
+                for _, descendant in ipairs(targetChar:GetDescendants()) do
+                    if descendant:IsA("Motor6D") then
+                        descendant:Destroy()
+                    end
+                end
+                pcall(function() targetChar:BreakJoints() end)
+            end
+
+            return origOnHit(cloned, ...)
+        end
+        return origOnHit(hitData, ...)
+    end
+end
+
+if type(getgc) == "function" and LocalPlayer.Character then
+    for _, obj in ipairs(getgc(true)) do
+        if type(obj) == "table"
+            and rawget(obj, "char") == LocalPlayer.Character
+            and not rawget(obj, "destroyed")
+            and type(rawget(obj, "opts")) == "table"
+        then
+            wrapOnHit(obj.opts)
+        end
+    end
+end
+
+if makeWritable(Controller) then
+    local origNew = Controller.new
+    Controller.new = function(char, opts, ...)
+        local ctrl = origNew(char, opts, ...)
+        if char == LocalPlayer.Character and type(opts) == "table" then
+            wrapOnHit(opts)
+        end
+        return ctrl
+    end
+
+    local origReceiveHit = Controller.receiveHit
+    if origReceiveHit then
+        Controller.receiveHit = function(self, part, impulse, getUpLoss, balanceLoss, extraVel, localPos, ...)
+            if self.char == LocalPlayer.Character then
+                if noReaction then return end
+                local mult = 0
+                if typeof(impulse)    == "Vector3" then impulse    = impulse    * mult end
+                if typeof(extraVel)   == "Vector3" then extraVel   = extraVel   * mult end
+                if type(getUpLoss)   == "number"  then getUpLoss   = getUpLoss  * mult end
+                if type(balanceLoss) == "number"  then balanceLoss = balanceLoss * mult end
+            end
+            return origReceiveHit(self, part, impulse, getUpLoss, balanceLoss, extraVel, localPos, ...)
+        end
+    end
+
+    for name, fn in pairs(Controller) do
+        if type(fn) == "function" and type(name) == "string" then
+            local lower = name:lower()
+            if lower:find("ragdoll") or lower:find("grab") or lower:find("knockdown") or lower:find("stun") then
+                local origFn = fn
+                Controller[name] = function(self, ...)
+                    if self and self.char == LocalPlayer.Character then return end
+                    return origFn(self, ...)
+                end
+            end
+        end
+    end
+end
+
+local godConn, deathConn, stateConn, frameConn
+
+local function enforceHealth(hum)
+    if not hum then return end
+    if hum.Health < HEALTH_TARGET then hum.Health = HEALTH_TARGET end
+    if hum.MaxHealth ~= HEALTH_TARGET then hum.MaxHealth = HEALTH_TARGET end
+end
+
+local function hookGodmode(char)
+    if godConn then godConn:Disconnect() end
+    if deathConn then deathConn:Disconnect() end
+    if stateConn then stateConn:Disconnect() end
+    if frameConn then frameConn:Disconnect() end
+
+    local hum = char:WaitForChild("Humanoid", 5)
+    if not hum then return end
+
+    baseHealth = hum.MaxHealth > 0 and hum.MaxHealth or 1500
+    HEALTH_TARGET = baseHealth * hpMultiplier
+
+    hum.MaxHealth = HEALTH_TARGET
+    hum.Health = HEALTH_TARGET
+
+    if not char:FindFirstChildOfClass("ForceField") then
+        local ff = Instance.new("ForceField")
+        ff.Visible = false
+        ff.Parent = char
+    end
+
+    pcall(function()
+        hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+    end)
+
+    godConn = hum.HealthChanged:Connect(function(hp)
+        if hp < HEALTH_TARGET then enforceHealth(hum) end
+    end)
+
+    deathConn = hum.Died:Connect(function()
+        task.wait()
+        if hum.Parent then
+            hum.MaxHealth = HEALTH_TARGET
+            hum.Health = HEALTH_TARGET
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+        end
+    end)
+
+    stateConn = hum.StateChanged:Connect(function(_, newState)
+        if newState == Enum.HumanoidStateType.Ragdoll or newState == Enum.HumanoidStateType.FallingDown or newState == Enum.HumanoidStateType.Dead then
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.Running)
+                hum.PlatformStand = false
+            end)
+            if newState == Enum.HumanoidStateType.Dead then
+                hum.Health = HEALTH_TARGET
+            end
+        end
+    end)
+
+    frameConn = RunService.Heartbeat:Connect(function()
+        if hum.Parent then
+            if hum.Health < HEALTH_TARGET then enforceHealth(hum) end
+            if not char:FindFirstChildOfClass("ForceField") then
+                local ff = Instance.new("ForceField")
+                ff.Visible = false
+                ff.Parent = char
+            end
+            if balanceEnabled then
+                local state = hum:GetState()
+                if (state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown) then
+                    pcall(function()
+                        hum:ChangeState(Enum.HumanoidStateType.Running)
+                        hum.PlatformStand = false
+                    end)
+                end
+                if char:GetAttribute("Unconscious") == true then
+                    char:SetAttribute("Unconscious", false)
+                end
+            end
+        end
+    end)
+end
+
+if LocalPlayer.Character then
+    hookGodmode(LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(hookGodmode)
+
+local lastGoodPos = nil
+local lastJumpAt = 0
+local CURRENT_THRESHOLD = 40
+
+local function getMoveInput()
+    local keys = UserInputService:GetKeysPressed()
+    for _, k in ipairs(keys) do
+        local code = k.KeyCode
+        if code == Enum.KeyCode.W or code == Enum.KeyCode.A or code == Enum.KeyCode.S or code == Enum.KeyCode.D or code == Enum.KeyCode.Space or code == Enum.KeyCode.LeftShift then
+            return true
+        end
+    end
+    return false
+end
+
+local renderConn = RunService.RenderStepped:Connect(function()
+    if not noReaction then return end
+    local char = LocalPlayer.Character
+    if not char then lastGoodPos = nil return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then lastGoodPos = nil return end
+
+    if hum:GetState() == Enum.HumanoidStateType.Jumping then
+        lastJumpAt = tick()
+    end
+
+    if not lastGoodPos then
+        lastGoodPos = root.CFrame
+        return
+    end
+
+    local moving = getMoveInput()
+    local inJump = (tick() - lastJumpAt) < 0.6
+    local drift = (root.Position - lastGoodPos.Position).Magnitude
+
+    if moving or inJump then
+        lastGoodPos = root.CFrame
+        return
+    end
+
+    if drift > CURRENT_THRESHOLD then
+        root.CFrame = lastGoodPos
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    else
+        lastGoodPos = root.CFrame
+    end
+end)
+
+local espData = {}
+
+local function clearESP()
+    for char, data in pairs(espData) do
+        if data.highlight and data.highlight.Parent then data.highlight:Destroy() end
+        if data.billboard and data.billboard.Parent then data.billboard:Destroy() end
+    end
+    espData = {}
+end
+
+local function applyESP(char)
+    if not espEnabled then return end
+    if not char or char == LocalPlayer.Character then return end
+    if espData[char] and espData[char].highlight and espData[char].highlight.Parent then return end
+    local head = char:FindFirstChild("Head")
+    if not head then return end
+    local hl = Instance.new("Highlight")
+    hl.Name = "AvelléESP"
+    hl.FillColor = Color3.fromRGB(255, 0, 0)
+    hl.FillTransparency = 0.4
+    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = char
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "AvelléHealth"
+    bb.Size = UDim2.new(0, 120, 0, 30)
+    bb.StudsOffset = Vector3.new(0, 2.5, 0)
+    bb.AlwaysOnTop = true
+    bb.Parent = head
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 0.4
+    label.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    label.TextColor3 = Color3.fromRGB(255, 80, 80)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 18
+    label.Text = "HP: ???"
+    label.Parent = bb
+    espData[char] = { highlight = hl, billboard = bb, label = label }
+end
+
+local function refreshESP()
+    if not espEnabled then clearESP() return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then applyESP(plr.Character) end
+    end
+end
+
+local healthLoop = RunService.Heartbeat:Connect(function()
+    if not espEnabled then return end
+    for char, data in pairs(espData) do
+        if not char or not char.Parent then
+            if data.highlight then data.highlight:Destroy() end
+            if data.billboard then data.billboard:Destroy() end
+            espData[char] = nil
+        else
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and data.label then
+                data.label.Text = "HP: " .. math.floor(hum.Health) .. " / " .. math.floor(hum.MaxHealth)
+            end
+        end
+    end
+end)
+
+Players.PlayerAdded:Connect(function(plr)
+    plr.CharacterAdded:Connect(function(char) if espEnabled then task.wait(1) applyESP(char) end end)
+end)
+for _, plr in ipairs(Players:GetPlayers()) do
+    if plr ~= LocalPlayer then
+        plr.CharacterAdded:Connect(function(char) if espEnabled then task.wait(1) applyESP(char) end end)
+    end
+end
+
+local dashCooldown = false
+local DASH_SPEED = 120
+local DASH_DURATION = 0.18
+
+local function doDash()
+    if dashCooldown then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum then return end
+    if hum:GetState() == Enum.HumanoidStateType.Dead then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local bv = Instance.new("BodyVelocity")
+    bv.Velocity = cam.CFrame.LookVector * DASH_SPEED
+    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    bv.Parent = root
+    dashCooldown = true
+    task.delay(DASH_DURATION, function()
+        if bv then bv:Destroy() end
+        if root and root.Parent then root.AssemblyLinearVelocity = Vector3.zero end
+        task.wait(0.8)
+        dashCooldown = false
+    end)
+end
+
+local function playTestAnim()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local anim = hum:FindFirstChildOfClass("Animator")
+    if not anim then return end
+    local animation = Instance.new("Animation")
+    animation.AnimationId = "rbxassetid://2515090838"
+    local track = anim:LoadAnimation(animation)
+    track.Priority = Enum.AnimationPriority.Action
+    track:Play()
+end
+
 -- GUI
 local gui = Instance.new("ScreenGui")
 gui.Name = "AvelléGUI"
@@ -226,6 +709,10 @@ makeToggle("Godmode", godmodeEnabled, function(v)
     godmodeEnabled = v
 end)
 
+makeToggle("Shatter Hit (Break All Bones)", shatterEnabled, function(v)
+    shatterEnabled = v
+end)
+
 makeToggle("Fly (T)", flyState, function(v)
     flyState = v
     local char = LocalPlayer.Character
@@ -324,16 +811,4 @@ end)
 env.__HPHubStop = function()
     keyConn:Disconnect()
     guiKeyConn:Disconnect()
-    healthLoop:Disconnect()
-    renderConn:Disconnect()
-    clearESP()
-    if godConn then godConn:Disconnect() end
-    if deathConn then deathConn:Disconnect() end
-    if stateConn then stateConn:Disconnect() end
-    if frameConn then frameConn:Disconnect() end
-    local char = LocalPlayer.Character
-    if char then char:SetAttribute("HP_Fly", false) end
-    if gui then gui:Destroy() end
-end
-
-print("[Avellé] Fully loaded. Smooth UI, Godmode, HP slider, ESP, fly, dash ready.")
+   

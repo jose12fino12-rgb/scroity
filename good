@@ -818,3 +818,5 @@ env.__HPHubStop = function()
     if deathConn then deathConn:Disconnect() end
     if stateConn then stateConn:Disconnect() end
     if frameConn then frameConn:Disconnect() end
+    local char = LocalPlayer.Character
+   

@@ -223,3 +223,200 @@ local function makeToggle(parent, text, default, callback)
     end)
     return row
 end
+
+local function makeButton(parent, text, callback, color)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -4, 0, 34)
+    btn.BackgroundColor3 = color or Color3.fromRGB(50, 70, 110)
+    btn.BorderSizePixel = 0
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamMedium
+    btn.TextSize = 13
+    btn.AutoButtonColor = false
+    btn.Parent = parent
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+
+    btn.MouseButton1Click:Connect(callback)
+    return btn
+end
+
+local function makeSlider(parent, text, min, max, default, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, -4, 0, 54)
+    frame.BackgroundColor3 = Color3.fromRGB(26, 26, 36)
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = frame
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -20, 0, 20)
+    label.Position = UDim2.new(0, 12, 0, 5)
+    label.BackgroundTransparency = 1
+    label.Text = text .. ": " .. default
+    label.TextColor3 = Color3.fromRGB(210, 210, 230)
+    label.Font = Enum.Font.GothamMedium
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -24, 0, 4)
+    track.Position = UDim2.new(0, 12, 0, 34)
+    track.BackgroundColor3 = Color3.fromRGB(45, 45, 60)
+    track.BorderSizePixel = 0
+    track.Parent = frame
+
+    local trackCorner = Instance.new("UICorner")
+    trackCorner.CornerRadius = UDim.new(1, 0)
+    trackCorner.Parent = track
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(90, 130, 240)
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(1, 0)
+    fillCorner.Parent = fill
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 14, 0, 14)
+    knob.Position = UDim2.new((default - min) / (max - min), -7, 0.5, -7)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BorderSizePixel = 0
+    knob.Parent = track
+
+    local knobCorner = Instance.new("UICorner")
+    knobCorner.CornerRadius = UDim.new(1, 0)
+    knobCorner.Parent = knob
+
+    local dragging = false
+    track.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            local rel = math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+            local value = math.floor(min + rel * (max - min))
+            fill.Size = UDim2.new(rel, 0, 1, 0)
+            knob.Position = UDim2.new(rel, -7, 0.5, -7)
+            label.Text = text .. ": " .. value
+            callback(value)
+        end
+    end)
+    return frame
+end
+
+-- Build tabs
+local combatPage, combatLayout = createTab("Combat")
+local movementPage, movementLayout = createTab("Movement")
+local visualsPage, visualsLayout = createTab("Visuals")
+
+-- Combat tab
+makeToggle(combatPage, "Every Hit Headshot", headshotEnabled, function(v) headshotEnabled = v end)
+makeToggle(combatPage, "No Reaction (Eat Punches)", noReaction, function(v) noReaction = v end)
+makeToggle(combatPage, "Unbreakable Balance", balanceEnabled, function(v) balanceEnabled = v end)
+makeSlider(combatPage, "Force", 1000, 20000, FORCE, function(v)
+    FORCE = v
+    targetCfg.KnockbackSpeed    = v
+    targetCfg.KnockbackMax      = v
+    targetCfg.StrengthKnockback = v
+end)
+makeButton(combatPage, "Test Animation (E)", playTestAnim)
+
+-- Movement tab
+makeToggle(movementPage, "Fly (T)", flyState, function(v)
+    flyState = v
+    local char = LocalPlayer.Character
+    if char then char:SetAttribute("HP_Fly", flyState) end
+    targetCfg.FlySpeed = 45
+end)
+makeButton(movementPage, "Dash (Q)", doDash)
+
+-- Visuals tab
+makeToggle(visualsPage, "ESP (K)", espEnabled, function(v)
+    espEnabled = v
+    refreshESP()
+end)
+
+-- Unload button
+makeButton(visualsPage, "Unload Script", function()
+    if env.__HPHubStop then env.__HPHubStop() end
+    if gui then gui:Destroy() end
+end, Color3.fromRGB(140, 50, 50))
+
+-- Activate first tab
+tabs["Combat"].page.Visible = true
+tabs["Combat"].button.BackgroundColor3 = Color3.fromRGB(50, 80, 140)
+tabs["Combat"].button.TextColor3 = Color3.fromRGB(255, 255, 255)
+currentTab = "Combat"
+
+-- Close button
+closeBtn.MouseButton1Click:Connect(function()
+    gui.Enabled = false
+end)
+
+-- RightShift toggles visibility
+local guiVisible = true
+local guiKeyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        guiVisible = not guiVisible
+        gui.Enabled = guiVisible
+    end
+end)
+
+-- Existing keybinds still work
+local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.T then
+        flyState = not flyState
+        local char = LocalPlayer.Character
+        if char then
+            char:SetAttribute("HP_Fly", flyState)
+            targetCfg.FlySpeed = 45
+        end
+    elseif input.KeyCode == Enum.KeyCode.K then
+        espEnabled = not espEnabled
+        refreshESP()
+    elseif input.KeyCode == Enum.KeyCode.Q then
+        doDash()
+    elseif input.KeyCode == Enum.KeyCode.E then
+        playTestAnim()
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    char:SetAttribute("HP_Fly", flyState)
+    targetCfg.FlySpeed = 45
+end)
+
+env.__HPHubStop = function()
+    keyConn:Disconnect()
+    guiKeyConn:Disconnect()
+    healthLoop:Disconnect()
+    renderConn:Disconnect()
+    godLoop:Disconnect()
+    clearESP()
+    local char = LocalPlayer.Character
+    if char then char:SetAttribute("HP_Fly", false) end
+    if gui then gui:Destroy() end
+end
+
+print("[Avellé] Tabbed GUI loaded. RightShift toggles menu. T/K/Q/E still work.")

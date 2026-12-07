@@ -129,11 +129,12 @@ local balanceEnabled  = true
 local headshotEnabled = true
 local FORCE           = 9500
 local noReaction      = true
+local godmodeEnabled  = false
 
--- HP multiplier
 local baseHealth      = 1500
 local hpMultiplier    = 1
 local HEALTH_TARGET   = baseHealth * hpMultiplier
+local currentHumanoid = nil
 
 local wrappedOnHits = setmetatable({}, { __mode = "k" })
 
@@ -212,12 +213,28 @@ if makeWritable(Controller) then
     end
 end
 
-local currentHumanoid = nil
+-- ============================================================
+-- GODMODE STACK: ForceField + SetStateEnabled + Humanoid Replacement
+-- ============================================================
 
 local function pinHealth(hum)
     if not hum then return end
-    if hum.MaxHealth ~= HEALTH_TARGET then hum.MaxHealth = HEALTH_TARGET end
-    if hum.Health < HEALTH_TARGET then hum.Health = HEALTH_TARGET end
+    if godmodeEnabled then
+        if hum.MaxHealth ~= math.huge then hum.MaxHealth = math.huge end
+        if hum.Health < math.huge then hum.Health = math.huge end
+    else
+        if hum.MaxHealth ~= HEALTH_TARGET then hum.MaxHealth = HEALTH_TARGET end
+        if hum.Health < HEALTH_TARGET then hum.Health = HEALTH_TARGET end
+    end
+end
+
+local function ensureForceField(char)
+    local ff = char:FindFirstChildOfClass("ForceField")
+    if not ff then
+        ff = Instance.new("ForceField")
+        ff.Visible = false
+        ff.Parent = char
+    end
 end
 
 local function setupHumanoid(hum, char)
@@ -230,18 +247,17 @@ local function setupHumanoid(hum, char)
         hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
     end)
 
-    hum.MaxHealth = HEALTH_TARGET
-    hum.Health = HEALTH_TARGET
+    hum.MaxHealth = godmodeEnabled and math.huge or HEALTH_TARGET
+    hum.Health = godmodeEnabled and math.huge or HEALTH_TARGET
 
-    local ff = char:FindFirstChildOfClass("ForceField")
-    if not ff then
-        ff = Instance.new("ForceField")
-        ff.Visible = false
-        ff.Parent = char
-    end
+    ensureForceField(char)
 
     hum.HealthChanged:Connect(function(hp)
-        if hp < HEALTH_TARGET then pinHealth(hum) end
+        if godmodeEnabled then
+            if hp < math.huge then pinHealth(hum) end
+        else
+            if hp < HEALTH_TARGET then pinHealth(hum) end
+        end
     end)
 
     hum.StateChanged:Connect(function(_, newState)
@@ -252,6 +268,9 @@ local function setupHumanoid(hum, char)
                 hum:ChangeState(Enum.HumanoidStateType.Running)
                 hum.PlatformStand = false
             end)
+            if newState == Enum.HumanoidStateType.Dead then
+                hum.Health = godmodeEnabled and math.huge or HEALTH_TARGET
+            end
         end
     end)
 end
@@ -261,7 +280,6 @@ local function replaceHumanoid(char)
     local oldHum = char:FindFirstChildOfClass("Humanoid")
     if not oldHum then return end
 
-    -- Capture base HP before clone
     baseHealth = oldHum.MaxHealth > 0 and oldHum.MaxHealth or 1500
     HEALTH_TARGET = baseHealth * hpMultiplier
 
@@ -285,18 +303,22 @@ local function replaceHumanoid(char)
     end
 
     setupHumanoid(cloned, char)
+    print("[Avellé] Humanoid replaced. Dead state disabled on clone.")
 end
 
 local function hookCharacter(char)
     if not char then return end
     local hum = char:WaitForChild("Humanoid", 5)
     if not hum then return end
-    replaceHumanoid(char)
-    char.ChildAdded:Connect(function(child)
-        if child:IsA("Humanoid") and child ~= currentHumanoid then
-            setupHumanoid(child, char)
-        end
-    end)
+
+    baseHealth = hum.MaxHealth > 0 and hum.MaxHealth or 1500
+    HEALTH_TARGET = baseHealth * hpMultiplier
+
+    setupHumanoid(hum, char)
+
+    if godmodeEnabled then
+        replaceHumanoid(char)
+    end
 end
 
 if LocalPlayer.Character then
@@ -309,9 +331,7 @@ local godLoop = RunService.Heartbeat:Connect(function()
         pinHealth(currentHumanoid)
         local char = currentHumanoid.Parent
         if char and not char:FindFirstChildOfClass("ForceField") then
-            local ff = Instance.new("ForceField")
-            ff.Visible = false
-            ff.Parent = char
+            ensureForceField(char)
         end
         local state = currentHumanoid:GetState()
         if state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown then
@@ -320,10 +340,13 @@ local godLoop = RunService.Heartbeat:Connect(function()
                 currentHumanoid.PlatformStand = false
             end)
         end
+        if char:GetAttribute("Unconscious") == true then
+            char:SetAttribute("Unconscious", false)
+        end
     end
 end)
 
--- Root snapback (idle only)
+-- Root-only position snapback when idle
 local lastGoodPos = nil
 local lastJumpAt = 0
 local CURRENT_THRESHOLD = 40
@@ -446,7 +469,13 @@ local healthLoop = RunService.Heartbeat:Connect(function()
         else
             local hum = char:FindFirstChildOfClass("Humanoid")
             if hum and data.label then
-                data.label.Text = "HP: " .. math.floor(hum.Health) .. " / " .. math.floor(hum.MaxHealth)
+                local hp = hum.Health
+                local maxHp = hum.MaxHealth
+                if hp == math.huge then
+                    data.label.Text = "HP: ∞"
+                else
+                    data.label.Text = "HP: " .. math.floor(hp) .. " / " .. math.floor(maxHp)
+                end
             end
         end
     end
@@ -520,7 +549,7 @@ local function playTestAnim()
     track:Play()
 end
 
--- GUI (flat list)
+-- GUI
 local gui = Instance.new("ScreenGui")
 gui.Name = "AvelléGUI"
 gui.ResetOnSpawn = false
@@ -529,7 +558,7 @@ gui.Parent = CoreGui
 
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.new(0, 280, 0, 520)
+main.Size = UDim2.new(0, 280, 0, 560)
 main.Position = UDim2.new(0, 20, 0, 20)
 main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 main.BackgroundTransparency = 0.05
@@ -736,6 +765,22 @@ local function makeSlider(text, min, max, default, callback)
     return frame
 end
 
+makeToggle("Godmode (ForceField + State Lock + HP ∞)", godmodeEnabled, function(v)
+    godmodeEnabled = v
+    local char = LocalPlayer.Character
+    if char then
+        if v then
+            replaceHumanoid(char)
+        else
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then
+                hum.MaxHealth = HEALTH_TARGET
+                hum.Health = HEALTH_TARGET
+            end
+        end
+    end
+end)
+
 makeToggle("Fly (T)", flyState, function(v)
     flyState = v
     local char = LocalPlayer.Character
@@ -760,6 +805,9 @@ makeToggle("No Reaction (Eat Punches)", noReaction, function(v)
     noReaction = v
 end)
 
+makeButton("Dash (Q)", doDash)
+makeButton("Test Animation (E)", playTestAnim)
+
 makeSlider("Force", 1000, 20000, FORCE, function(v)
     FORCE = v
     targetCfg.KnockbackSpeed    = v
@@ -769,15 +817,18 @@ end)
 
 makeSlider("HP Multiplier", 1, 100, hpMultiplier, function(v)
     hpMultiplier = v
-    HEALTH_TARGET = baseHealth * hpMultiplier
-    if currentHumanoid then
-        currentHumanoid.MaxHealth = HEALTH_TARGET
-        currentHumanoid.Health = HEALTH_TARGET
+    if not godmodeEnabled then
+        HEALTH_TARGET = baseHealth * hpMultiplier
+        local char = LocalPlayer.Character
+        if char then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then
+                hum.MaxHealth = HEALTH_TARGET
+                hum.Health = HEALTH_TARGET
+            end
+        end
     end
 end)
-
-makeButton("Dash (Q)", doDash)
-makeButton("Test Animation (E)", playTestAnim)
 
 makeButton("Unload Script", function()
     if env.__HPHubStop then env.__HPHubStop() end
@@ -799,45 +850,4 @@ local guiKeyConn = UserInputService.InputBegan:Connect(function(input, gameProce
     if gameProcessed then return end
     if input.KeyCode == Enum.KeyCode.RightShift then
         guiVisible = not guiVisible
-        main.Visible = guiVisible
-    end
-end)
-
-local keyConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end
-    if input.KeyCode == Enum.KeyCode.T then
-        flyState = not flyState
-        local char = LocalPlayer.Character
-        if char then
-            char:SetAttribute("HP_Fly", flyState)
-            targetCfg.FlySpeed = 45
-        end
-    elseif input.KeyCode == Enum.KeyCode.K then
-        espEnabled = not espEnabled
-        refreshESP()
-    elseif input.KeyCode == Enum.KeyCode.Q then
-        doDash()
-    elseif input.KeyCode == Enum.KeyCode.E then
-        playTestAnim()
-    end
-end)
-
-LocalPlayer.CharacterAdded:Connect(function(char)
-    char:SetAttribute("HP_Fly", flyState)
-    targetCfg.FlySpeed = 45
-end)
-
-env.__HPHubStop = function()
-    keyConn:Disconnect()
-    guiKeyConn:Disconnect()
-    healthLoop:Disconnect()
-    renderConn:Disconnect()
-    godLoop:Disconnect()
-    clearESP()
-    local char = LocalPlayer.Character
-    if char then char:SetAttribute("HP_Fly", false) end
-    if gui then gui:Destroy() end
-end
-
-print("[Avellé] GUI loaded. RightShift toggles menu.")
-print("[Avellé] HP multiplier slider added. Base HP captured on humanoid replacement.")
+        main.Visible

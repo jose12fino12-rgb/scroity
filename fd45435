@@ -496,7 +496,72 @@ local function playTestAnim()
     track:Play()
 end
 
+-- KILL ALL
+local function executeKillAll()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local myHand = char:FindFirstChild("RightHand") or char:FindFirstChild("LeftHand") or root
+
+    local count = 0
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local targetHum = plr.Character:FindFirstChildOfClass("Humanoid")
+            local targetHead = plr.Character:FindFirstChild("Head")
+            local targetTorso = plr.Character:FindFirstChild("UpperTorso") or plr.Character:FindFirstChild("LowerTorso")
+
+            if targetHum and targetHum.Health > 0 and targetHead then
+                -- 1. Teleport your hand to their head (visual only)
+                if myHand then
+                    myHand.CFrame = targetHead.CFrame
+                end
+
+                -- 2. Force the server to register the hit
+                -- We find the hit function and manually feed it the head data
+                for _, obj in ipairs(getgc(true)) do
+                    if type(obj) == "table"
+                        and rawget(obj, "char") == char
+                        and not rawget(obj, "destroyed")
+                        and type(rawget(obj, "opts")) == "table"
+                        and type(obj.opts.onHit) == "function"
+                    then
+                        pcall(obj.opts.onHit, {
+                            part = myHand,
+                            target = targetHead,
+                            character = plr.Character,
+                            velocity = (targetHead.Position - root.Position).Unit * 9999
+                        })
+                        break
+                    end
+                end
+
+                -- 3. Smash their joints if shatter is on
+                if shatterEnabled then
+                    if targetTorso then
+                        for _, descendant in ipairs(plr.Character:GetDescendants()) do
+                            if descendant:IsA("Motor6D") or descendant:IsA("WeldConstraint") then
+                                descendant:Destroy()
+                            end
+                        end
+                    end
+                    pcall(function()
+                        plr.Character:BreakJoints()
+                    end)
+                    targetHum.Health = 0
+                end
+                
+                count = count + 1
+            end
+        end
+    end
+
+    print("[Avellé] Kill All executed on " .. count .. " players.")
+end
+
 -- GUI
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "AvelléGUI"
 gui.ResetOnSpawn = false
@@ -754,6 +819,8 @@ end)
 
 makeButton("Dash (Q)", doDash)
 makeButton("Test Animation (E)", playTestAnim)
+
+makeButton("KILL ALL", executeKillAll, Color3.fromRGB(255, 0, 0))
 
 makeSlider("Force", 1000, 20000, FORCE, function(v)
     FORCE = v

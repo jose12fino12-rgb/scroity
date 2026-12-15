@@ -755,4 +755,10 @@ env.__HPHubStop = function()
     if godConn then godConn:Disconnect() end
     if deathConn then deathConn:Disconnect() end
     if stateConn then stateConn:Disconnect() end
-    if frameConn then frameConn:Dis
+    if frameConn then frameConn:Disconnect() end
+    local char = LocalPlayer.Character
+    if char then char:SetAttribute("HP_Fly", false) end
+    if gui then gui:Destroy() end
+end
+
+print("[Avellé] Loaded.")

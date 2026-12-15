@@ -730,7 +730,8 @@ local keyConn = UserInputService.InputBegan:Connect(function(input, gp)
     if input.KeyCode == Enum.KeyCode.T then
         flyState = not flyState
         local char = LocalPlayer.Character
-        if char then char:SetAttribute("HP_Fly", flyState) targetCfg.FlySpeed = 45 end
+if char then char:SetAttribute("HP_Fly", flyState) end
+targetCfg.FlySpeed = 45
     elseif input.KeyCode == Enum.KeyCode.K then
         espEnabled = not espEnabled
         refreshESP()
